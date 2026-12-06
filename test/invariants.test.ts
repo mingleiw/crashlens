@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -131,10 +132,16 @@ describe("the repository holds no private data", () => {
   });
 });
 
+describe("the agent plugin ships the current code", () => {
+  it("plugin/crashlens.mjs matches a fresh build of src/", () => {
+    const run = spawnSync(process.execPath, [join(root, "scripts", "build-plugin.mjs"), "--check"], { encoding: "utf8" });
+    assert.equal(run.status, 0, run.stderr || run.stdout);
+  });
+});
+
 describe("the Ask AI model still describes the code", () => {
   it("covered code is unchanged since the model was last checked", () => {
-    // verification/serve-ai/AskAi.tla models these parts. When they change,
-    // follow .claude/skills/verify-serve-ask-ai, then update covered.sha256.
+    // verification/serve-ai/AskAi.tla models these parts; its comments map each step to the code.
     const server = read("src/server.ts");
     const page = read("src/web/page.ts");
     const between = (text: string, from: string, to: string) => {
@@ -154,7 +161,10 @@ describe("the Ask AI model still describes the code", () => {
     assert.equal(
       sha,
       recorded,
-      "the code modeled by verification/serve-ai/AskAi.tla changed: follow .claude/skills/verify-serve-ask-ai, then write the new hash to verification/serve-ai/covered.sha256",
+      "the code modeled by verification/serve-ai/AskAi.tla changed. Make the model say what the code now does " +
+        "(one step = the code between two awaits), run verification/serve-ai/check.sh, and on a broken rule replay " +
+        "the steps on the real server: fix the code if they happen, the model if they can't. Never weaken " +
+        "OneSuggestion or OneApiCall to pass. Then write the new hash to verification/serve-ai/covered.sha256.",
     );
   });
 });
