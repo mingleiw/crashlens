@@ -94,8 +94,8 @@ src/
 plugin/             the Claude Code plugin (marketplace: .claude-plugin/)
   skills/crashlens/SKILL.md   when and how an agent should use crashlens
   .mcp.json         starts the MCP server from the bundle
-  crashlens.mjs     generated: the whole CLI in one file (npm run build:plugin;
-                    CI fails if it is stale, so rebuild it after changing src/)
+  crashlens.mjs     generated: the whole CLI in one file (`npm run build:plugin`;
+                    checked by `npm test`)
 site/
   browser.ts        the text pipeline bundled for the browser demo
   demo.js           stands in for the local server's API inside the browser
@@ -145,9 +145,8 @@ These keep crashlens trustworthy. PRs should preserve them.
 
 ## Pull request checklist
 
-- [ ] `npm test` passes (and the e2e test, if you can run it)
+- [ ] `npm test` passes (includes the plugin bundle freshness check; run `npm run build:plugin` if it fails)
 - [ ] `npm run typecheck` passes
-- [ ] Changed `src/`? Run `npm run build:plugin` and commit `plugin/crashlens.mjs`
 - [ ] New behavior has a test, including the failure path where relevant
 - [ ] Report output changes include a before/after example in the PR
 - [ ] No core dumps, binaries or secrets committed
