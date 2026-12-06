@@ -1026,7 +1026,7 @@ function parsePython(text) {
         break;
       }
       const next = lines[index + 1] ?? "";
-      const code2 = next.startsWith("    ") && !MARKERS.test(next) ? next.trim() : null;
+      const code = next.startsWith("    ") && !MARKERS.test(next) ? next.trim() : null;
       const file = match[1] ?? "";
       frames.push(
         frame({
@@ -1034,10 +1034,10 @@ function parsePython(text) {
           file,
           line: Number(match[2]),
           own: isOwnPythonFile(file),
-          code: code2
+          code
         })
       );
-      index += code2 === null ? 1 : 2;
+      index += code === null ? 1 : 2;
     }
     const exception = EXCEPTION.exec(lines[index] ?? "");
     if (exception === null) break;
@@ -1100,7 +1100,7 @@ function parsePytest(text) {
     const name = at2[3] ?? /^\s*(?:async\s+)?def (\w+)\(/m.exec(block.join("\n"))?.[1] ?? "?";
     const marked = block.find((line) => line.startsWith(">"));
     const short = block.indexOf(at2[0]);
-    const code2 = marked !== void 0 ? marked.slice(1).trim() : (block[short + 1] ?? "").trim() || null;
+    const code = marked !== void 0 ? marked.slice(1).trim() : (block[short + 1] ?? "").trim() || null;
     const locals = {};
     for (const line of block) {
       const local = LOCAL.exec(line);
@@ -1123,7 +1123,7 @@ function parsePytest(text) {
         file,
         line: Number(at2[2]),
         own: isOwnPythonFile(file),
-        code: code2,
+        code,
         ...Object.keys(locals).length === 0 ? {} : { locals }
       })
     );
@@ -1305,6 +1305,102 @@ function lineStart(text, index) {
 
 // src/failureIssue.ts
 import { createHash as createHash2 } from "node:crypto";
+
+// src/issue.ts
+function issuePrefix(issue) {
+  return issue.source === "core" || issue.source === "sanitizer" ? "Crash" : issue.source.endsWith("-panic") ? "Panic" : "Exception";
+}
+function issueTitle(issue) {
+  const prefix = issuePrefix(issue);
+  return issue.where === null ? `${prefix}: ${issue.title}` : `${prefix}: ${issue.title} in ${inlineCode(issue.where)}`;
+}
+function renderIssueMarkdown(issue, depth = 0) {
+  const h = (level) => "#".repeat(Math.min(6, level + depth));
+  const lines = [
+    `${h(1)} ${issueTitle(issue)}`,
+    "",
+    `${h(2)} Summary`,
+    "",
+    issue.summary,
+    "",
+    `${h(2)} ${issuePrefix(issue)} details`,
+    "",
+    "| Field | Value |",
+    "| --- | --- |",
+    ...issue.facts.map((fact) => `| ${fact.label} | ${cell(fact.value)} |`),
+    `| Classification confidence | ${issue.confidence} |`,
+    `| Signature | \`${issue.signature}\` |`,
+    ""
+  ];
+  for (const section of issue.sections) {
+    lines.push(`${h(2)} ${section.heading}`, "");
+    if (section.kind === "code") {
+      const fence = fenceFor(section.lines);
+      lines.push(fence + section.language, ...section.lines, fence, "");
+    } else if (section.kind === "markdown") lines.push(section.markdown, "");
+    else lines.push(...section.items.map((item) => `- ${item}`), "");
+  }
+  lines.push(
+    `${h(2)} Likely cause`,
+    "",
+    issue.cause,
+    "",
+    `${h(2)} Suggested next steps`,
+    "",
+    ...issue.nextSteps.map((step) => `- [ ] ${step}`),
+    ""
+  );
+  if (issue.warnings.length > 0)
+    lines.push(
+      `${h(2)} Warnings`,
+      "",
+      ...issue.warnings.map((warning) => `- \u26A0\uFE0F ${warning}`),
+      ""
+    );
+  lines.push(
+    "<details>",
+    "<summary>Evidence and limitations</summary>",
+    "",
+    ...issue.evidence.map((item) => `- ${item}`),
+    ...issue.limitations.map((item) => `- ${item}`),
+    "",
+    "</details>",
+    "",
+    `_${issue.footer}_`,
+    ""
+  );
+  return lines.join("\n");
+}
+function withLog(issue, lines) {
+  if (lines.length === 0) return issue;
+  return {
+    ...issue,
+    sections: [
+      ...issue.sections,
+      { heading: "Last log lines", kind: "code", language: "", lines }
+    ]
+  };
+}
+function inlineCode(text) {
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+  if (longest === 0) return "`" + text + "`";
+  const fence = "`".repeat(longest + 1);
+  return `${fence} ${text} ${fence}`;
+}
+function fenceFor(lines) {
+  const longest = Math.max(0, ...lines.map((line) => Math.max(0, ...(line.match(/`+/g) ?? []).map((run) => run.length))));
+  return "`".repeat(Math.max(3, longest + 1));
+}
+function cell(value) {
+  return value.replaceAll("|", "\\|").replaceAll("\n", " ");
+}
+function toJson(value, omit = []) {
+  return JSON.stringify(
+    value,
+    (key, item) => typeof item === "bigint" ? `0x${item.toString(16)}` : omit.includes(key) ? void 0 : item,
+    2
+  );
+}
 
 // src/rules.ts
 var NIL_STEPS = [
@@ -1990,16 +2086,16 @@ function toFailureIssue(failure2, input, text) {
     kind: classification.kind,
     title: classification.title,
     where,
-    summary: `${summaryLead(failure2)}: **${lowerFirst(classification.title)}**${where === null ? "" : ` in \`${where}\``}${sourceLine === null || where === sourceLine ? "" : ` (\`${sourceLine}\`)`}. ${classification.explanation}`,
+    summary: `${summaryLead(failure2)}: **${lowerFirst(classification.title)}**${where === null ? "" : ` in ${inlineCode(where)}`}${sourceLine === null || where === sourceLine ? "" : ` (${inlineCode(sourceLine)})`}. ${classification.explanation}`,
     facts: [
       { label: "Language", value: language },
-      ...failure2.errorType === null || failure2.language === "sanitizer" ? [] : [{ label: "Exception", value: `\`${failure2.errorType}\`` }],
+      ...failure2.errorType === null || failure2.language === "sanitizer" ? [] : [{ label: "Exception", value: inlineCode(failure2.errorType) }],
       ...failure2.language === "sanitizer" ? [{ label: "Tool", value: failure2.header }] : [],
-      { label: "Message", value: code(truncate(failure2.message, 240)) },
-      ...failure2.wrappedBy.length === 0 ? [] : [{ label: "Wrapped by", value: failure2.wrappedBy.map((w) => code(truncate(w, 120))).join(" \u2190 ") }],
-      ...failure2.context === null ? [] : [{ label: contextLabel(failure2.language), value: code(failure2.context) }],
-      ...sourceLine === null ? [] : [{ label: "Source", value: code(sourceLine) }],
-      ...failure2.signal === null ? [] : [{ label: "Signal", value: code(failure2.signal.replace(/^\[|\]$/g, "")) }]
+      { label: "Message", value: inlineCode(truncate(failure2.message, 240)) },
+      ...failure2.wrappedBy.length === 0 ? [] : [{ label: "Wrapped by", value: failure2.wrappedBy.map((w) => inlineCode(truncate(w, 120))).join(" \u2190 ") }],
+      ...failure2.context === null ? [] : [{ label: contextLabel(failure2.language), value: inlineCode(failure2.context) }],
+      ...sourceLine === null ? [] : [{ label: "Source", value: inlineCode(sourceLine) }],
+      ...failure2.signal === null ? [] : [{ label: "Signal", value: inlineCode(failure2.signal.replace(/^\[|\]$/g, "")) }]
     ],
     sections,
     locations: locations(failure2),
@@ -2091,102 +2187,9 @@ function lowerFirst(text) {
 function upperFirst2(text) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
-function code(text) {
-  return text.includes("`") ? `\`\` ${text} \`\`` : `\`${text}\``;
-}
 function truncate(text, max) {
   const single = text.replace(/\s+/g, " ");
   return single.length > max ? `${single.slice(0, max - 1)}\u2026` : single;
-}
-
-// src/issue.ts
-function issuePrefix(issue) {
-  return issue.source === "core" || issue.source === "sanitizer" ? "Crash" : issue.source.endsWith("-panic") ? "Panic" : "Exception";
-}
-function issueTitle(issue) {
-  const prefix = issuePrefix(issue);
-  return issue.where === null ? `${prefix}: ${issue.title}` : `${prefix}: ${issue.title} in \`${issue.where}\``;
-}
-function renderIssueMarkdown(issue, depth = 0) {
-  const h = (level) => "#".repeat(Math.min(6, level + depth));
-  const lines = [
-    `${h(1)} ${issueTitle(issue)}`,
-    "",
-    `${h(2)} Summary`,
-    "",
-    issue.summary,
-    "",
-    `${h(2)} ${issuePrefix(issue)} details`,
-    "",
-    "| Field | Value |",
-    "| --- | --- |",
-    ...issue.facts.map((fact) => `| ${fact.label} | ${cell(fact.value)} |`),
-    `| Classification confidence | ${issue.confidence} |`,
-    `| Signature | \`${issue.signature}\` |`,
-    ""
-  ];
-  for (const section of issue.sections) {
-    lines.push(`${h(2)} ${section.heading}`, "");
-    if (section.kind === "code") {
-      const fence = fenceFor(section.lines);
-      lines.push(fence + section.language, ...section.lines, fence, "");
-    } else if (section.kind === "markdown") lines.push(section.markdown, "");
-    else lines.push(...section.items.map((item) => `- ${item}`), "");
-  }
-  lines.push(
-    `${h(2)} Likely cause`,
-    "",
-    issue.cause,
-    "",
-    `${h(2)} Suggested next steps`,
-    "",
-    ...issue.nextSteps.map((step) => `- [ ] ${step}`),
-    ""
-  );
-  if (issue.warnings.length > 0)
-    lines.push(
-      `${h(2)} Warnings`,
-      "",
-      ...issue.warnings.map((warning) => `- \u26A0\uFE0F ${warning}`),
-      ""
-    );
-  lines.push(
-    "<details>",
-    "<summary>Evidence and limitations</summary>",
-    "",
-    ...issue.evidence.map((item) => `- ${item}`),
-    ...issue.limitations.map((item) => `- ${item}`),
-    "",
-    "</details>",
-    "",
-    `_${issue.footer}_`,
-    ""
-  );
-  return lines.join("\n");
-}
-function withLog(issue, lines) {
-  if (lines.length === 0) return issue;
-  return {
-    ...issue,
-    sections: [
-      ...issue.sections,
-      { heading: "Last log lines", kind: "code", language: "", lines }
-    ]
-  };
-}
-function fenceFor(lines) {
-  const longest = Math.max(0, ...lines.map((line) => Math.max(0, ...(line.match(/`+/g) ?? []).map((run) => run.length))));
-  return "`".repeat(Math.max(3, longest + 1));
-}
-function cell(value) {
-  return value.replaceAll("|", "\\|").replaceAll("\n", " ");
-}
-function toJson(value, omit = []) {
-  return JSON.stringify(
-    value,
-    (key, item) => typeof item === "bigint" ? `0x${item.toString(16)}` : omit.includes(key) ? void 0 : item,
-    2
-  );
 }
 
 // src/triage.ts
@@ -2590,14 +2593,14 @@ function argumentListStart(call) {
   let start = -1;
   let last = -1;
   for (let i = 0; i < call.length; i++) {
-    const c2 = call[i];
+    const c = call[i];
     if (quote !== null) {
-      if (c2 === "\\") i++;
-      else if (c2 === quote) quote = null;
-    } else if ((c2 === '"' || c2 === "'") && depth > 0) quote = c2;
-    else if (c2 === "(") {
+      if (c === "\\") i++;
+      else if (c === quote) quote = null;
+    } else if ((c === '"' || c === "'") && depth > 0) quote = c;
+    else if (c === "(") {
       if (depth++ === 0) start = i;
-    } else if (c2 === ")" && depth > 0 && --depth === 0 && i === call.length - 1) last = start;
+    } else if (c === ")" && depth > 0 && --depth === 0 && i === call.length - 1) last = start;
   }
   if (quote === null && depth === 0) return last;
   depth = 0;
@@ -3589,7 +3592,7 @@ async function forEachLimit(items, limit, run) {
 }
 var MAX_BATCH_FILES = 1e4;
 function escapeHtml(text) {
-  return text.replace(/[&<>"']/g, (c2) => `&#${c2.charCodeAt(0)};`);
+  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 function errorMessage(error) {
   const e = error;
@@ -3639,26 +3642,26 @@ async function traceJava(message, frames, root, allFiles) {
   const files = new Files(root);
   const lines = await files.lines(crash.file);
   if (lines === null || lines[crash.line - 1] === void 0) return null;
-  const at2 = (file, index2) => c(`${relative2(root, file)}:${index2 + 1}`);
+  const at2 = (file, index2) => inlineCode(`${relative2(root, file)}:${index2 + 1}`);
   const hypotheses = [];
   const steps = [];
-  const code2 = [];
+  const code = [];
   const show = async (m, role) => {
     const body2 = (await files.lines(m.file))?.slice(m.start, Math.min(m.end + 1, m.start + 25));
-    if (body2 === void 0 || code2.some((k) => k.heading.includes(`:${m.start + 1} `))) return;
-    code2.push({ heading: `Code: ${relative2(root, m.file)}:${m.start + 1} (${m.name}), ${role}`, language: "java", lines: numbered(body2, m.start) });
+    if (body2 === void 0 || code.some((k) => k.heading.includes(`:${m.start + 1} `))) return;
+    code.push({ heading: `Code: ${relative2(root, m.file)}:${m.start + 1} (${m.name}), ${role}`, language: "java", lines: numbered(body2, m.start) });
   };
   const invoked = npe[1] ?? null;
   const returnOf = npe[4] ?? null;
   const culprit = npe[5] ?? null;
   const crashMethod = await methodAt(files, crash.file, crash.line - 1, shortName(crash.function));
-  const result = () => hypotheses.length + steps.length === 0 ? null : { hypotheses, steps, code: code2 };
+  const result = () => hypotheses.length + steps.length === 0 ? null : { hypotheses, steps, code };
   if (returnOf !== null) {
     const name2 = /([\w$]+)\(([^)]*)\)$/.exec(returnOf);
     if (name2 === null) return null;
     const call = callOn(lines[crash.line - 1], name2[1]);
     if (call === null) return null;
-    steps.push(`The null is the return value of ${c(call.text)} at ${at2(crash.file, crash.line - 1)}.`);
+    steps.push(`The null is the return value of ${inlineCode(call.text)} at ${at2(crash.file, crash.line - 1)}.`);
     await explainCall(call.text, crash.file, crash.line - 1, crashMethod, arity(name2[2]));
     return result();
   }
@@ -3674,7 +3677,7 @@ async function traceJava(message, frames, root, allFiles) {
       const type = local ?? owner.slice(owner.lastIndexOf(".") + 1);
       classFile = /^[A-Z]/.test(type) ? await classFor(type, crash.file, allFiles) : null;
     }
-    steps.push(`The null is the field ${c(culprit)} at ${at2(crash.file, crash.line - 1)}.`);
+    steps.push(`The null is the field ${inlineCode(culprit)} at ${at2(crash.file, crash.line - 1)}.`);
     if (classFile !== null) await explainField(classFile, fieldName);
     return result();
   }
@@ -3685,17 +3688,17 @@ async function traceJava(message, frames, root, allFiles) {
     const resolved = await localForSlot(files, crashMethod, crash.line - 1, Number(slot[1]), invoked);
     if (resolved === null) return null;
     name = resolved;
-    steps.push(`${c(culprit)} in the message is the local variable ${c(name)} (slot ${slot[1]}; the class was compiled without \`-g\`, so the JVM only knows the slot).`);
+    steps.push(`${inlineCode(culprit)} in the message is the local variable ${inlineCode(name)} (slot ${slot[1]}; the class was compiled without \`-g\`, so the JVM only knows the slot).`);
   }
-  steps.push(`The null is ${c(name)} at ${at2(crash.file, crash.line - 1)}.`);
+  steps.push(`The null is ${inlineCode(name)} at ${at2(crash.file, crash.line - 1)}.`);
   let method = crashMethod;
   let index = crash.line - 1;
   for (let hop = 0, f = 0; hop < MAX_HOPS; hop++) {
     const assigned = await assignmentBefore(files, method, index, name);
     if (assigned !== null) {
-      steps.push(`${c(name)} is assigned ${c(assigned.expr)} at ${at2(method.file, assigned.index)}.`);
+      steps.push(`${inlineCode(name)} is assigned ${inlineCode(assigned.expr)} at ${at2(method.file, assigned.index)}.`);
       if (/^\s*null\s*$/.test(assigned.expr)) {
-        hypotheses.push(`**Assigned null.** ${c(name)} is set to \`null\` at ${at2(method.file, assigned.index)} and not reassigned before ${at2(crash.file, crash.line - 1)}.`);
+        hypotheses.push(`**Assigned null.** ${inlineCode(name)} is set to \`null\` at ${at2(method.file, assigned.index)} and not reassigned before ${at2(crash.file, crash.line - 1)}.`);
         return result();
       }
       const simple2 = new RegExp(`^(${ID})$`).exec(assigned.expr);
@@ -3721,7 +3724,7 @@ async function traceJava(message, frames, root, allFiles) {
     const arg = args?.[param];
     const callerMethod = await methodAt(files, caller.file, caller.line - 1, shortName(caller.function));
     if (arg === void 0 || callerMethod === null) return result();
-    steps.push(`${c(name)} is a parameter of ${c(method.name)}, passed as ${c(arg)} at ${at2(caller.file, caller.line - 1)}.`);
+    steps.push(`${inlineCode(name)} is a parameter of ${inlineCode(method.name)}, passed as ${inlineCode(arg)} at ${at2(caller.file, caller.line - 1)}.`);
     f++;
     method = callerMethod;
     index = caller.line - 1;
@@ -3762,9 +3765,9 @@ async function traceJava(message, frames, root, allFiles) {
       if (ret === null) continue;
       const value = ret[1].trim();
       if (value === "null") {
-        steps.push(`${c(`${def.name}(...)`)} returns \`null\` at ${at2(def.file, i)}.`);
+        steps.push(`${inlineCode(`${def.name}(...)`)} returns \`null\` at ${at2(def.file, i)}.`);
         hypotheses.push(
-          `**The method returns null on purpose.** ${c(def.name)} returns \`null\` at ${at2(def.file, i)}, and ${at2(file, index2)} uses the result without checking it. Find out which case reached that return before guarding the crash site.`
+          `**The method returns null on purpose.** ${inlineCode(def.name)} returns \`null\` at ${at2(def.file, i)}, and ${at2(file, index2)} uses the result without checking it. Find out which case reached that return before guarding the crash site.`
         );
         return;
       }
@@ -3772,7 +3775,7 @@ async function traceJava(message, frames, root, allFiles) {
       if (inner === null) continue;
       const innerArgs = callArgs(value, inner[2]) ?? [];
       if (innerArgs.length !== 1) continue;
-      steps.push(`${c(`${def.name}(...)`)} returns ${c(value)} at ${at2(def.file, i)}.`);
+      steps.push(`${inlineCode(`${def.name}(...)`)} returns ${inlineCode(value)} at ${at2(def.file, i)}.`);
       const keyParam = def.params.findIndex((p) => p.name === innerArgs[0]);
       const lookup = {
         map: inner[1],
@@ -3801,9 +3804,9 @@ async function traceJava(message, frames, root, allFiles) {
       if (keys.some((k) => k.key === literal)) return false;
       const near = keys.filter((k) => similarKey(k.key, literal)).slice(0, 3);
       const where = passed === null ? at22 : at2(passed.file, passed.index);
-      const fileList = [...new Set(props.map((p) => c(relative2(root, p.file))))].join(", ");
+      const fileList = [...new Set(props.map((p) => inlineCode(relative2(root, p.file))))].join(", ");
       hypotheses.push(
-        near.length > 0 ? `**Property key not in the file.** ${where} reads ${c(literal)}, but ${fileList} has no such key; it has ${near.map((k) => `${c(k.key)} (${at2(k.file, k.index)})`).join(", ")}. \`getProperty\` returns \`null\` for a missing key: fix the name on one side rather than defaulting it.` : `**Property key not in the file.** ${where} reads ${c(literal)}, which ${fileList} does not set, so \`getProperty\` returns \`null\`. Add the key or fix its name before defaulting it.`
+        near.length > 0 ? `**Property key not in the file.** ${where} reads ${inlineCode(literal)}, but ${fileList} has no such key; it has ${near.map((k) => `${inlineCode(k.key)} (${at2(k.file, k.index)})`).join(", ")}. \`getProperty\` returns \`null\` for a missing key: fix the name on one side rather than defaulting it.` : `**Property key not in the file.** ${where} reads ${inlineCode(literal)}, which ${fileList} does not set, so \`getProperty\` returns \`null\`. Add the key or fix its name before defaulting it.`
       );
       return true;
     }
@@ -3811,13 +3814,13 @@ async function traceJava(message, frames, root, allFiles) {
     if (generics === null) return false;
     const [mapKey] = splitTopLevel(generics[1], true).map((t) => t.trim());
     if (mapKey === void 0) return false;
-    steps.push(`${c(lookup.map)} is a ${c(mapType)}; ${c(`${lookup.map}.get(${lookup.key})`)} at ${at22} returns \`null\` when no entry matches.`);
+    steps.push(`${inlineCode(lookup.map)} is a ${inlineCode(mapType)}; ${inlineCode(`${lookup.map}.get(${lookup.key})`)} at ${at22} returns \`null\` when no entry matches.`);
     const keyBase = keyType?.replace(/^final\s+/, "").trim() ?? null;
     const boxedKey = keyBase === null ? null : BOXED[keyBase] ?? keyBase;
     const numeric = /* @__PURE__ */ new Set(["Integer", "Long", "Short", "Byte", "Double", "Float", "Character"]);
     if (boxedKey !== null && numeric.has(boxedKey) && numeric.has(mapKey) && boxedKey !== mapKey) {
       hypotheses.push(
-        `**Map key type differs.** ${c(lookup.map)} is a ${c(mapType)}, but ${c(lookup.key)} at ${at22} is ${/^[aeiouAEIOU]/.test(keyBase) ? "an" : "a"} ${c(keyBase)}${keyBase === boxedKey ? "" : `, boxed to ${c(boxedKey)}`}. \`Map.get\` takes any \`Object\`, and an ${c(boxedKey)} never equals a ${c(mapKey)}, so this lookup always returns \`null\`. Use a ${c(mapKey === "Long" ? "long" : mapKey)} key.`
+        `**Map key type differs.** ${inlineCode(lookup.map)} is a ${inlineCode(mapType)}, but ${inlineCode(lookup.key)} at ${at22} is ${/^[aeiouAEIOU]/.test(keyBase) ? "an" : "a"} ${inlineCode(keyBase)}${keyBase === boxedKey ? "" : `, boxed to ${inlineCode(boxedKey)}`}. \`Map.get\` takes any \`Object\`, and an ${inlineCode(boxedKey)} never equals a ${inlineCode(mapKey)}, so this lookup always returns \`null\`. Use a ${inlineCode(mapKey === "Long" ? "long" : mapKey)} key.`
       );
       return true;
     }
@@ -3832,12 +3835,12 @@ async function traceJava(message, frames, root, allFiles) {
       const fn = transform[0].replace(/^\./, "").replace(/\s*\($/, "");
       if (passed?.arg != null && NORMALIZE.test(passed.arg)) continue;
       hypotheses.push(
-        `**Key normalized on write, not on read.** ${at2(lookup.classFile, i)} stores entries under ${c(stored)}, but ${c(`${lookup.map}.get(${lookup.key})`)} at ${at22} looks up the key as given, without ${c(`${fn}()`)}. A key that differs only in ${/Case/.test(fn) ? "case" : "spacing or form"} finds nothing. Apply the same ${c(fn)} on lookup.`
+        `**Key normalized on write, not on read.** ${at2(lookup.classFile, i)} stores entries under ${inlineCode(stored)}, but ${inlineCode(`${lookup.map}.get(${lookup.key})`)} at ${at22} looks up the key as given, without ${inlineCode(`${fn}()`)}. A key that differs only in ${/Case/.test(fn) ? "case" : "spacing or form"} finds nothing. Apply the same ${inlineCode(fn)} on lookup.`
       );
       return true;
     }
     hypotheses.push(
-      `**The lookup found nothing.** ${c(`${lookup.map}.get(${lookup.key})`)} at ${at22} returns \`null\` when no entry matches. Check the key it was given against the stored keys before guarding the crash site.`
+      `**The lookup found nothing.** ${inlineCode(`${lookup.map}.get(${lookup.key})`)} at ${at22} returns \`null\` when no entry matches. Check the key it was given against the stored keys before guarding the crash site.`
     );
     return true;
   }
@@ -3845,7 +3848,7 @@ async function traceJava(message, frames, root, allFiles) {
     const classLines = (await files.lines(classFile) ?? []).slice(0, MAX_CLASS_LINES);
     const decl = fieldDeclaration(classLines, fieldName);
     if (decl === null) return;
-    steps.push(`${c(fieldName)} is declared at ${at2(classFile, decl.index)}: ${c(classLines[decl.index].trim())}`);
+    steps.push(`${inlineCode(fieldName)} is declared at ${at2(classFile, decl.index)}: ${inlineCode(classLines[decl.index].trim())}`);
     const annotated = INJECTED.test(classLines.slice(Math.max(0, decl.index - 3), decl.index + 1).join("\n")) || INJECTED.test(classLines.slice(0, decl.classStart + 1).join("\n"));
     const self = new RegExp(`^\\s*${escape(fieldName)}\\s*=\\s*${escape(fieldName)}\\s*;`);
     const write = new RegExp(`(?:\\bthis\\s*\\.\\s*|(?<![\\w$.])(?:${ID}\\s*\\.\\s*)?)${escape(fieldName)}\\s*=(?!=)`);
@@ -3859,19 +3862,19 @@ async function traceJava(message, frames, root, allFiles) {
     }
     if (selfAt !== -1 && writes.length === 0) {
       hypotheses.push(
-        `**The field is assigned to itself.** ${at2(classFile, selfAt)} reads ${c(classLines[selfAt].trim())}: the parameter ${c(fieldName)} hides the field, so this assigns the parameter to itself and the field stays \`null\`. Write ${c(`this.${fieldName} = ${fieldName};`)}.`
+        `**The field is assigned to itself.** ${at2(classFile, selfAt)} reads ${inlineCode(classLines[selfAt].trim())}: the parameter ${inlineCode(fieldName)} hides the field, so this assigns the parameter to itself and the field stays \`null\`. Write ${inlineCode(`this.${fieldName} = ${fieldName};`)}.`
       );
       return;
     }
     if (annotated || decl.initialized || !decl.private) return;
     if (writes.length === 0) {
       hypotheses.push(
-        `**The field is never assigned.** ${c(fieldName)} is declared at ${at2(classFile, decl.index)} with no initializer, and nothing in ${c(basename4(classFile))} assigns it, so it is always \`null\`. Set it in the constructor.`
+        `**The field is never assigned.** ${inlineCode(fieldName)} is declared at ${at2(classFile, decl.index)} with no initializer, and nothing in ${inlineCode(basename4(classFile))} assigns it, so it is always \`null\`. Set it in the constructor.`
       );
       return;
     }
     const nullWrite = writes.find((i) => new RegExp(`${escape(fieldName)}\\s*=\\s*null\\s*;`).test(classLines[i]));
-    if (nullWrite !== void 0) steps.push(`${c(fieldName)} is set to \`null\` at ${at2(classFile, nullWrite)}.`);
+    if (nullWrite !== void 0) steps.push(`${inlineCode(fieldName)} is set to \`null\` at ${at2(classFile, nullWrite)}.`);
   }
   async function propertyFiles(classLines) {
     const all = (await allFiles()).filter((f) => extname(f) === ".properties").slice(0, MAX_PROPERTY_FILES);
@@ -4170,12 +4173,6 @@ var MODULE_FRAME = /^(?:<module>|Object\.<anonymous>)$/;
 var COMPREHENSION_FRAME = /^<\w*(?:expr|comp)>$/;
 var EXTERNAL = /\b(?:json\.loads?|JSON\.parse|yaml\.\w*load|request|req|response|res)\b|\.json\(\)/;
 var MAX_LINE2 = 2e3;
-function c(text) {
-  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
-  if (longest === 0) return "`" + text + "`";
-  const fence = "`".repeat(longest + 1);
-  return `${fence} ${text} ${fence}`;
-}
 var OPERAND = /unsupported operand type|can only concatenate|must be str|must be real number|not supported between instances/;
 async function traceValue(kind, message, frames, root, allFiles) {
   const crash = frames[0];
@@ -4188,11 +4185,11 @@ async function traceValue(kind, message, frames, root, allFiles) {
   if (crashLine === void 0) return null;
   const hypotheses = [];
   const steps = [];
-  const code2 = [];
-  const at2 = (file, index) => c(`${relative3(root, file)}:${index + 1}`);
+  const code = [];
+  const at2 = (file, index) => inlineCode(`${relative3(root, file)}:${index + 1}`);
   const addDefinition = (def2, role) => {
-    if (code2.some((c2) => c2.heading.includes(`(${def2.name})`))) return;
-    code2.push({
+    if (code.some((c) => c.heading.includes(`(${def2.name})`))) return;
+    code.push({
       heading: `Code: ${relative3(root, def2.file)}:${def2.start + 1} (${def2.name}), ${role}`,
       language: lang === "python" ? "python" : "javascript",
       lines: numbered(def2.lines, def2.start)
@@ -4207,15 +4204,15 @@ async function traceValue(kind, message, frames, root, allFiles) {
       const index = lines.findIndex((l) => new RegExp(`^${name2}\\s*(?::[^=]+)?=(?!=)`).test(l));
       if (index === -1) continue;
       const line = lines[index] ?? "";
-      steps.push(`${c(`${mod}.${name2}`)} is set at ${at2(file, index)}: ${c(line.trim())}`);
+      steps.push(`${inlineCode(`${mod}.${name2}`)} is set at ${at2(file, index)}: ${inlineCode(line.trim())}`);
       const env = environment(line);
       const converted = new RegExp(`=\\s*(?:int|float|Decimal|bool|complex)\\s*\\(`).test(line);
       if (env !== null && !converted && /'str'/.test(message))
         hypotheses.push(
-          `**Environment value used as a number.** ${c(`${mod}.${name2}`)} comes from ${env} at ${at2(file, index)}, which is always a string. Convert it where it is read (\`int(...)\` or \`float(...)\`), not at each use.`
+          `**Environment value used as a number.** ${inlineCode(`${mod}.${name2}`)} comes from ${env} at ${at2(file, index)}, which is always a string. Convert it where it is read (\`int(...)\` or \`float(...)\`), not at each use.`
         );
     }
-    return hypotheses.length + steps.length === 0 ? null : { hypotheses, steps, code: code2 };
+    return hypotheses.length + steps.length === 0 ? null : { hypotheses, steps, code };
   }
   const crashLines = await files.lines(crash.file) ?? [];
   let joined = crashLine;
@@ -4223,9 +4220,9 @@ async function traceValue(kind, message, frames, root, allFiles) {
     joined = `${(crashLines[i] ?? "").trim()}${joined.trim()}`;
   const target = targetOf(kind, message, joined, joined === crashLine ? crash.column : void 0);
   if (target === null) return null;
-  steps.push(`The bad value is ${c(target.expr)} at ${at2(crash.file, crash.line - 1)}.`);
+  steps.push(`The bad value is ${inlineCode(target.expr)} at ${at2(crash.file, crash.line - 1)}.`);
   if (target.computed !== void 0)
-    steps.push(`The key is computed: ${c(target.computed)} evaluated to ${c(`'${target.key}'`)} (from the KeyError message).`);
+    steps.push(`The key is computed: ${inlineCode(target.computed)} evaluated to ${inlineCode(`'${target.key}'`)} (from the KeyError message).`);
   const follow = async (start, from, throughFields = false) => {
     let name2 = start;
     let element2 = false;
@@ -4263,7 +4260,7 @@ async function traceValue(kind, message, frames, root, allFiles) {
       while (assigned !== null) {
         const text = lines[assigned.index]?.trim() ?? "";
         steps.push(
-          assigned.loop ? `${c(name2)} is an element of ${c(assigned.rhs)} (${at2(frame2.file, assigned.index)}).` : `${c(name2)} is assigned at ${at2(frame2.file, assigned.index)}: ${c(text)}`
+          assigned.loop ? `${inlineCode(name2)} is an element of ${inlineCode(assigned.rhs)} (${at2(frame2.file, assigned.index)}).` : `${inlineCode(name2)} is assigned at ${at2(frame2.file, assigned.index)}: ${inlineCode(text)}`
         );
         element2 ||= assigned.loop;
         const alias = new RegExp(`^(${IDENT})$`).exec(assigned.rhs);
@@ -4286,13 +4283,13 @@ async function traceValue(kind, message, frames, root, allFiles) {
       const caller = frames[f + 1];
       const callerLine = caller === void 0 ? void 0 : (await files.lines(caller.file))?.[caller.line - 1];
       if (caller === void 0 || callerLine === void 0) {
-        steps.push(`${c(name2)} is a parameter of ${c(shortName2(frame2.function))}; its caller is not in the stack.`);
+        steps.push(`${inlineCode(name2)} is a parameter of ${inlineCode(shortName2(frame2.function))}; its caller is not in the stack.`);
         break;
       }
       const args = callArgs2(callerLine, shortName2(frame2.function));
       const arg = args === null ? null : argumentFor(fn, args, name2, lang);
       if (arg === null) break;
-      steps.push(`${c(name2)} is a parameter of ${c(shortName2(frame2.function))}, passed as ${c(arg)} at ${at2(caller.file, caller.line - 1)}.`);
+      steps.push(`${inlineCode(name2)} is a parameter of ${inlineCode(shortName2(frame2.function))}, passed as ${inlineCode(arg)} at ${at2(caller.file, caller.line - 1)}.`);
       const simple = new RegExp(`^(${IDENT})$`).exec(arg);
       if (simple === null && throughField(arg)) continue;
       const produced = simple === null ? offCall(arg) : null;
@@ -4329,30 +4326,30 @@ async function traceValue(kind, message, frames, root, allFiles) {
         literal = { value: field[1], file: owner.producer.file, index: owner.producer.index };
     }
     if (literal !== null) {
-      steps.push(`The lookup key is ${c(literal.value)}${expr === literal.value ? "" : ` (${c(expr ?? "")})`}, set at ${at2(literal.file, literal.index)}.`);
+      steps.push(`The lookup key is ${inlineCode(literal.value)}${expr === literal.value ? "" : ` (${inlineCode(expr ?? "")})`}, set at ${at2(literal.file, literal.index)}.`);
       seeds.push({ value: literal.value.slice(1, -1), file: literal.file, index: literal.index });
     }
   }
   if (producer !== null) {
     if (call !== null && def !== null) {
-      addDefinition(def, element ? `produces the collection ${c(name)} comes from` : `produces ${c(name)}`);
+      addDefinition(def, element ? `produces the collection ${inlineCode(name)} comes from` : `produces ${inlineCode(name)}`);
       const promiseShaped = lang === "js" ? target.expr !== target.root && !target.expr.startsWith(`${target.root}(`) : /'coroutine' object/.test(message);
       if (def.async && !call.awaited && !element && promiseShaped)
         hypotheses.push(
-          lang === "js" ? `**Missing \`await\`.** ${c(def.name)} is \`async\`, so ${c(producer.expr)} at ${at2(producer.file, producer.index)} returns a Promise. ${c(name)} is that Promise, not the value, so ${c(target.expr)} is \`undefined\`. Likely fix: \`await\` the call.` : `**Missing \`await\`.** ${c(def.name)} is \`async def\`, so ${c(producer.expr)} at ${at2(producer.file, producer.index)} returns a coroutine, not the value. Likely fix: \`await\` the call.`
+          lang === "js" ? `**Missing \`await\`.** ${inlineCode(def.name)} is \`async\`, so ${inlineCode(producer.expr)} at ${at2(producer.file, producer.index)} returns a Promise. ${inlineCode(name)} is that Promise, not the value, so ${inlineCode(target.expr)} is \`undefined\`. Likely fix: \`await\` the call.` : `**Missing \`await\`.** ${inlineCode(def.name)} is \`async def\`, so ${inlineCode(producer.expr)} at ${at2(producer.file, producer.index)} returns a coroutine, not the value. Likely fix: \`await\` the call.`
         );
       else if (isLookup && LOOKUP.test(def.lines.join("\n")))
         hypotheses.push(
-          `**The lookup found nothing.** ${c(call.module === null ? def.name : `${call.module}.${def.name}`)} returns ${lang === "js" ? "`undefined`" : "`None`"} when no entry matches, and ${c(producer.expr)} at ${at2(producer.file, producer.index)} got that. Check the key that was passed against the stored keys before guarding the crash site.`
+          `**The lookup found nothing.** ${inlineCode(call.module === null ? def.name : `${call.module}.${def.name}`)} returns ${lang === "js" ? "`undefined`" : "`None`"} when no entry matches, and ${inlineCode(producer.expr)} at ${at2(producer.file, producer.index)} got that. Check the key that was passed against the stored keys before guarding the crash site.`
         );
       const shifted = zipShift(def);
       if (shifted !== null)
         hypotheses.push(
-          `**Columns shifted.** ${c(shifted.text)} at ${at2(def.file, shifted.index)} pairs ${c(shifted.left)} with ${c(shifted.right)}, which are sliced differently, so each key gets the next column's value${target.key === null ? "" : ` and the last key (here ${c(target.key)}) can go missing`}. Line the two sides up.`
+          `**Columns shifted.** ${inlineCode(shifted.text)} at ${at2(def.file, shifted.index)} pairs ${inlineCode(shifted.left)} with ${inlineCode(shifted.right)}, which are sliced differently, so each key gets the next column's value${target.key === null ? "" : ` and the last key (here ${inlineCode(target.key)}) can go missing`}. Line the two sides up.`
         );
     } else if (isLookup)
       hypotheses.push(
-        `**The lookup found nothing.** ${c(producer.expr)} at ${at2(producer.file, producer.index)} returns ${lang === "js" ? "`undefined`" : "`None`"} when no entry matches. Check the key it was given against the stored keys before guarding the crash site.`
+        `**The lookup found nothing.** ${inlineCode(producer.expr)} at ${at2(producer.file, producer.index)} returns ${lang === "js" ? "`undefined`" : "`None`"} when no entry matches. Check the key it was given against the stored keys before guarding the crash site.`
       );
   }
   if (NIL_KINDS.has(kind) && seeds.length > 0) {
@@ -4369,12 +4366,12 @@ async function traceValue(kind, message, frames, root, allFiles) {
     const keys = actual === null ? null : keysOf(actual);
     if (actual !== null && keys !== null) {
       runtimeKeys = keys;
-      const shown = `${c(read.container)} was ${c(maskValue(read.container, actual))}`;
+      const shown = `${inlineCode(read.container)} was ${inlineCode(maskValue(read.container, actual))}`;
       if (!keys.has(read.key)) {
         const near = [...keys].filter((k) => similar(k, read.key)).sort((a, b) => closeness(a, read.key) - closeness(b, read.key));
         runtimeMismatch = near.length > 0;
         hypotheses.unshift(
-          near.length > 0 ? `**Runtime value: wrong key.** At ${at2(read.file, read.index)} the code reads ${c(read.text)}, but when it failed ${shown}: it has ${c(near[0])}, not ${c(read.key)}.` : `**Runtime value: key missing.** At ${at2(read.file, read.index)} the code reads ${c(read.text)}, but when it failed ${shown}, with no ${c(read.key)}. Find out why the data lacks it before defaulting it.`
+          near.length > 0 ? `**Runtime value: wrong key.** At ${at2(read.file, read.index)} the code reads ${inlineCode(read.text)}, but when it failed ${shown}: it has ${inlineCode(near[0])}, not ${inlineCode(read.key)}.` : `**Runtime value: key missing.** At ${at2(read.file, read.index)} the code reads ${inlineCode(read.text)}, but when it failed ${shown}, with no ${inlineCode(read.key)}. Find out why the data lacks it before defaulting it.`
         );
       }
       const samples = await payloadKeys(await allFiles(), files, lang, { file: read.file, index: read.index });
@@ -4383,19 +4380,19 @@ async function traceValue(kind, message, frames, root, allFiles) {
       const runtimeNear = [...keys].find((k) => k !== read.key && similar(k, read.key));
       if (!keys.has(read.key) && runtimeNear !== void 0 && sampleExact !== void 0)
         hypotheses.push(
-          `**The run and the repo disagree.** When it failed, ${c(read.container)} had ${c(runtimeNear)}, but the sample at ${at2(sampleExact.file, sampleExact.index)} has ${c(read.key)}. Something between them renames it (a step that transforms the keys, a changed contract), or the sample is stale.`
+          `**The run and the repo disagree.** When it failed, ${inlineCode(read.container)} had ${inlineCode(runtimeNear)}, but the sample at ${at2(sampleExact.file, sampleExact.index)} has ${inlineCode(read.key)}. Something between them renames it (a step that transforms the keys, a changed contract), or the sample is stale.`
         );
       else if (keys.has(read.key) && sampleExact === void 0 && sampleNear.length > 0) {
         const first = sampleNear[0];
         hypotheses.push(
-          `**The run and the repo disagree.** When it failed, ${c(read.container)} had ${c(read.key)}, but the sample at ${at2(first.file, first.index)} spells it ${c(first.key)}. The code matches the real data; the sample may be stale.`
+          `**The run and the repo disagree.** When it failed, ${inlineCode(read.container)} had ${inlineCode(read.key)}, but the sample at ${at2(first.file, first.index)} spells it ${inlineCode(first.key)}. The code matches the real data; the sample may be stale.`
         );
       }
     }
   }
   const printed = [.../* @__PURE__ */ new Set([target.root, ...names, ...read !== null && /^[A-Za-z_$][\w$]*$/.test(read.container) ? [read.container] : []])].flatMap((n) => {
     const frame2 = frames.find((f) => f.locals?.[n] !== void 0);
-    return frame2 === void 0 ? [] : [`${c(n)} = ${c(maskValue(n, frame2.locals?.[n]))}`];
+    return frame2 === void 0 ? [] : [`${inlineCode(n)} = ${inlineCode(maskValue(n, frame2.locals?.[n]))}`];
   });
   if (printed.length > 0) steps.push(`Values when it failed (printed by the failing run): ${printed.join(", ")}.`);
   const lastField = new RegExp(`(?:\\.(${IDENT})|\\[\\s*["']([^"'\\]]+)["']\\s*\\])$`).exec(target.expr);
@@ -4404,7 +4401,7 @@ async function traceValue(kind, message, frames, root, allFiles) {
   if (fieldTarget !== null && !runtimeMismatch) {
     const origin = await files.fieldOrigin(fieldTarget.field, fieldTarget.producer, lang, allFiles);
     if (origin !== null && runtimeKeys?.has(origin.key) !== true) {
-      steps.push(`${c(fieldTarget.field)} is set from ${c(origin.read)} at ${at2(origin.file, origin.index)}.`);
+      steps.push(`${inlineCode(fieldTarget.field)} is set from ${inlineCode(origin.read)} at ${at2(origin.file, origin.index)}.`);
       const data = await payloadKeys(await allFiles(), files, lang, origin);
       const exact = data.some((k) => k.key === origin.key);
       const near = exact ? [] : data.filter((k) => similar(k.key, origin.key)).sort((a, b) => closeness(a.key, origin.key) - closeness(b.key, origin.key));
@@ -4412,10 +4409,10 @@ async function traceValue(kind, message, frames, root, allFiles) {
         payloadMismatch = true;
         const shown = unique(near.map((k) => k.key)).slice(0, 2).map((key2) => {
           const first = near.find((k) => k.key === key2);
-          return `${c(key2)} (${at2(first.file, first.index)})`;
+          return `${inlineCode(key2)} (${at2(first.file, first.index)})`;
         });
         hypotheses.unshift(
-          `**Field name mismatch.** ${c(fieldTarget.field)} is read from ${c(origin.read)} at ${at2(origin.file, origin.index)}, but no data sample in the project has ${c(origin.key)}; it has ${shown.join(" and ")}. If that is this data, read the key it actually uses rather than defaulting the missing value.`
+          `**Field name mismatch.** ${inlineCode(fieldTarget.field)} is read from ${inlineCode(origin.read)} at ${at2(origin.file, origin.index)}, but no data sample in the project has ${inlineCode(origin.key)}; it has ${shown.join(" and ")}. If that is this data, read the key it actually uses rather than defaulting the missing value.`
         );
       }
     }
@@ -4427,9 +4424,9 @@ async function traceValue(kind, message, frames, root, allFiles) {
     if (dropped !== null) {
       const where = fullPath.slice(0, -1).join(".");
       const missing = fullPath.at(-1);
-      steps.push(`${c(name)} comes from ${c(producer.expr)}, built by the merge ${c(dropped.merge)} at ${at2(def.file, dropped.mergeIndex)}.`);
+      steps.push(`${inlineCode(name)} comes from ${inlineCode(producer.expr)}, built by the merge ${inlineCode(dropped.merge)} at ${at2(def.file, dropped.mergeIndex)}.`);
       hypotheses.unshift(
-        `**Shallow merge drops a nested key.** ${c(dropped.merge)} at ${at2(def.file, dropped.mergeIndex)} replaces whole top-level values. The source at ${at2(dropped.override.file, dropped.override.index)} sets ${c(where)} without ${c(missing)}, so ${c(`${where}.${missing}`)} from ${at2(dropped.base.file, dropped.base.index)} is lost. Merge nested objects deeply, or set ${c(missing)} in that override.`
+        `**Shallow merge drops a nested key.** ${inlineCode(dropped.merge)} at ${at2(def.file, dropped.mergeIndex)} replaces whole top-level values. The source at ${at2(dropped.override.file, dropped.override.index)} sets ${inlineCode(where)} without ${inlineCode(missing)}, so ${inlineCode(`${where}.${missing}`)} from ${at2(dropped.base.file, dropped.base.index)} is lost. Merge nested objects deeply, or set ${inlineCode(missing)} in that override.`
       );
     }
   }
@@ -4440,20 +4437,20 @@ async function traceValue(kind, message, frames, root, allFiles) {
   const builderNear = builder === null ? [] : builder.keys.filter((k) => similar(k, target.key));
   if (builder !== null && builderNear.length > 0) {
     hypotheses.push(
-      `**Field name mismatch.** The ${lang === "python" ? "dict" : "object"} built at ${at2(builder.file, builder.index)} has ${builder.shared.map((k) => c(k)).join(", ")}, which this code also reads, but no ${c(target.key)}; it has ${builderNear.map((k) => c(k)).join(", ")} instead. The code that builds it and the code that reads it disagree on the name: fix one side rather than defaulting the missing key.`
+      `**Field name mismatch.** The ${lang === "python" ? "dict" : "object"} built at ${at2(builder.file, builder.index)} has ${builder.shared.map((k) => inlineCode(k)).join(", ")}, which this code also reads, but no ${inlineCode(target.key)}; it has ${builderNear.map((k) => inlineCode(k)).join(", ")} instead. The code that builds it and the code that reads it disagree on the name: fix one side rather than defaulting the missing key.`
     );
   } else if (target.key !== null && !selfRooted && !external && !payloadMismatch && !runtimeMismatch && runtimeKeys?.has(target.key) !== true) {
     const keys = await writtenKeys(await allFiles(), files, lang);
     const exact = keys.filter((k) => k.key === target.key);
     const near = keys.filter((k) => k.key !== target.key && similar(k.key, target.key));
     if (exact.length === 0 && near.length > 0) {
-      const list = unique(near.map((k) => `${c(k.key)} (${at2(k.file, k.index)})`)).slice(0, 3).join(", ");
+      const list = unique(near.map((k) => `${inlineCode(k.key)} (${at2(k.file, k.index)})`)).slice(0, 3).join(", ");
       hypotheses.push(
-        `**Field name mismatch.** No code under the source root writes ${c(target.key)}, but ${list} ${near.length === 1 ? "is" : "are"} written. The code that builds this ${lang === "python" ? "dict" : "object"} and the code that reads it probably disagree on the name; fix one side rather than defaulting the missing key.`
+        `**Field name mismatch.** No code under the source root writes ${inlineCode(target.key)}, but ${list} ${near.length === 1 ? "is" : "are"} written. The code that builds this ${lang === "python" ? "dict" : "object"} and the code that reads it probably disagree on the name; fix one side rather than defaulting the missing key.`
       );
     }
   }
-  return { hypotheses, steps, code: code2 };
+  return { hypotheses, steps, code };
 }
 var LOOKUP = /\.find\(|\.get\(|\.findOne\(|\.first\(|\.filter\(|\.search\(|\.match\(|\.query\(/;
 function targetOf(kind, message, line, column) {
@@ -4495,8 +4492,8 @@ function computedKey(line, key) {
     candidates.push({ expr: m[1], computed: inner.trim() });
   }
   const pieces = (computed) => [...computed.matchAll(/(["'])((?:(?!\1).)*)\1/g)].flatMap((m) => m[2].split(/\{[^}]*\}/)).filter((p) => p !== "");
-  const fitting = candidates.filter((c2) => pieces(c2.computed).every((p) => key.includes(p)));
-  const withPieces = fitting.filter((c2) => pieces(c2.computed).length > 0);
+  const fitting = candidates.filter((c) => pieces(c.computed).every((p) => key.includes(p)));
+  const withPieces = fitting.filter((c) => pieces(c.computed).length > 0);
   const chosen = withPieces.length === 1 ? withPieces[0] : fitting.length === 1 ? fitting[0] : void 0;
   if (chosen === void 0) return null;
   return { expr: chosen.expr, root: new RegExp(`^${IDENT}`).exec(chosen.expr)?.[0], key, computed: chosen.computed };
@@ -4589,13 +4586,13 @@ function balanced(text, open3) {
   let depth = 0;
   let quote = null;
   for (let i = open3; i < text.length; i++) {
-    const c2 = text[i];
+    const c = text[i];
     if (quote !== null) {
-      if (c2 === "\\") i++;
-      else if (c2 === quote) quote = null;
-    } else if (c2 === '"' || c2 === "'" || c2 === "`") quote = c2;
-    else if (c2 === "(" || c2 === "[" || c2 === "{") depth++;
-    else if (c2 === ")" || c2 === "]" || c2 === "}") {
+      if (c === "\\") i++;
+      else if (c === quote) quote = null;
+    } else if (c === '"' || c === "'" || c === "`") quote = c;
+    else if (c === "(" || c === "[" || c === "{") depth++;
+    else if (c === ")" || c === "]" || c === "}") {
       depth--;
       if (depth === 0) return text.slice(open3 + 1, i);
     }
@@ -4608,14 +4605,14 @@ function splitTopLevel(text, angles = false) {
   let quote = null;
   let start = 0;
   for (let i = 0; i < text.length; i++) {
-    const c2 = text[i];
+    const c = text[i];
     if (quote !== null) {
-      if (c2 === "\\") i++;
-      else if (c2 === quote) quote = null;
-    } else if (c2 === '"' || c2 === "'" || c2 === "`") quote = c2;
-    else if (c2 === "(" || c2 === "[" || c2 === "{" || angles && c2 === "<") depth++;
-    else if (c2 === ")" || c2 === "]" || c2 === "}" || angles && c2 === ">" && text[i - 1] !== "=") depth--;
-    else if (c2 === "," && depth === 0) {
+      if (c === "\\") i++;
+      else if (c === quote) quote = null;
+    } else if (c === '"' || c === "'" || c === "`") quote = c;
+    else if (c === "(" || c === "[" || c === "{" || angles && c === "<") depth++;
+    else if (c === ")" || c === "]" || c === "}" || angles && c === ">" && text[i - 1] !== "=") depth--;
+    else if (c === "," && depth === 0) {
       out.push(text.slice(start, i));
       start = i + 1;
     }
@@ -4627,7 +4624,7 @@ function splitTopLevel(text, angles = false) {
 function environment(line) {
   const match = /os\.environ(?:\.get)?|os\.getenv|process\.env|sys\.argv|\binput\(/.exec(line);
   if (match === null) return null;
-  return match[0] === "sys.argv" ? "the command line" : match[0] === "input(" ? "user input" : `the environment (${c(match[0])})`;
+  return match[0] === "sys.argv" ? "the command line" : match[0] === "input(" ? "user input" : `the environment (${inlineCode(match[0])})`;
 }
 function zipShift(def) {
   const side = `(${IDENT}(?:\\.${IDENT})*)(\\[[^\\]]*\\])?`;
@@ -4658,7 +4655,7 @@ async function caseMismatch(frames, seeds, files, root, allFiles) {
         const value = m[2];
         const hit = onStack.find((s) => s.value !== value && s.value.toLowerCase() === value.toLowerCase() && /\w/.test(value));
         if (hit !== void 0)
-          return `**Possible case mismatch.** The lookup key ${c(`"${hit.value}"`)} at ${c(`${relative3(root, hit.file)}:${hit.index + 1}`)} and ${c(`"${value}"`)} at ${c(`${relative3(root, file)}:${i + 1}`)} differ only in case. A lookup comparing them exactly finds nothing.`;
+          return `**Possible case mismatch.** The lookup key ${inlineCode(`"${hit.value}"`)} at ${inlineCode(`${relative3(root, hit.file)}:${hit.index + 1}`)} and ${inlineCode(`"${value}"`)} at ${inlineCode(`${relative3(root, file)}:${i + 1}`)} differ only in case. A lookup comparing them exactly finds nothing.`;
       }
   }
   return null;
@@ -5147,11 +5144,11 @@ function body(lines, start, lang, cap = MAX_BODY_LINES) {
   for (let i = start; i < lines.length && out.length <= cap; i++) {
     const line = lines[i] ?? "";
     if (i > start) out.push(line);
-    for (const c2 of line) {
-      if (c2 === "{") {
+    for (const c of line) {
+      if (c === "{") {
         depth++;
         opened = true;
-      } else if (c2 === "}") depth--;
+      } else if (c === "}") depth--;
     }
     if (opened && depth <= 0) break;
     if (!opened && i > start + 2) break;
@@ -5266,7 +5263,7 @@ async function attachSource(issue, root) {
       first.push({ heading: "Hypotheses to check first", kind: "list", items: trace.hypotheses });
     if (trace.steps.length > 0)
       first.push({ heading: "Where the bad value came from", kind: "list", items: trace.steps });
-    for (const c2 of trace.code) first.push({ heading: c2.heading, kind: "code", language: c2.language, lines: c2.lines });
+    for (const c of trace.code) first.push({ heading: c.heading, kind: "code", language: c.language, lines: c.lines });
   }
   const prefixes = [`${realRoot}${sep3}`, ...isAbsolute(root) ? [`${root.replace(/[\\/]+$/, "")}${sep3}`] : []].filter((p) => p !== sep3);
   const patterns = prefixes.map((p) => new RegExp(`(^|[\\s"'(\\[\`=])${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "g"));
@@ -5547,9 +5544,9 @@ async function serveMcp(input, output, options) {
   await Promise.all(pending);
 }
 var MethodError = class extends Error {
-  constructor(code2, message) {
+  constructor(code, message) {
     super(message);
-    this.code = code2;
+    this.code = code;
   }
 };
 async function handle(method, params2, options) {
