@@ -1,5 +1,6 @@
 import { basename, dirname, extname, relative, sep } from "node:path";
-import { balanced, c, Files, numbered, splitTopLevel, type TraceCode, type TraceFrame, type TraceResult } from "./trace.js";
+import { inlineCode as c } from "./issue.js";
+import { balanced, Files, numbered, splitTopLevel, type TraceCode, type TraceFrame, type TraceResult } from "./trace.js";
 
 /**
  * Value trace for Java, driven by the JDK's helpful NullPointerException

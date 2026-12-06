@@ -1,7 +1,7 @@
 // Regressions for the security and correctness review findings.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { analyzeFile } from "../src/analyze.js";
 import { parseFailure } from "../src/failure.js";
 import { logContext, toFailureIssue } from "../src/failureIssue.js";
-import { renderIssueMarkdown } from "../src/issue.js";
+import { inlineCode, issueTitle, renderIssueMarkdown } from "../src/issue.js";
 import { nativeHypotheses } from "../src/nativeHints.js";
 import { attachSource } from "../src/source.js";
 import type { TriageReport } from "../src/triage.js";
@@ -94,6 +94,36 @@ describe("security", () => {
     const root = project("fence", { "app.js": ["function f(u) {", "  return `${u.name}` + '```';", "}", "f();"] });
     const md = await report(root, node(root, "name", ["f (@/app.js:2:13)", "Object.<anonymous> (@/app.js:4:1)"]));
     assert.match(md, /^````javascript$/m, "fence longer than the backtick run inside");
+  });
+
+  it("keeps multi-backtick crash text from breaking Markdown inline code spans", () => {
+    assert.equal(inlineCode("plain"), "`plain`");
+    assert.equal(inlineCode("a `b` c"), "`` a `b` c ``");
+    assert.equal(inlineCode("a ``b`` c"), "``` a ``b`` c ```");
+
+    const output = [
+      "Traceback (most recent call last):",
+      '  File "/app/main.py", line 1, in run',
+      "    parse()",
+      "ValueError: bad token ``foo`` and ```bar```",
+    ].join("\n");
+    const issue = toFailureIssue(parse(output), "err", output);
+    const messageFact = issue.facts.find((f) => f.label === "Message")?.value ?? "";
+    assert.ok(messageFact.startsWith("```` ") && messageFact.endsWith(" ````"), `expected 4-backtick delimiter, got: ${messageFact}`);
+    assert.equal(issueTitle({ ...issue, where: "fn`1" }), "Exception: Invalid value in `` fn`1 ``");
+  });
+
+  it("keeps inline-code backtick escaping in src/issue.ts (no duplicate helpers)", () => {
+    const srcDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src");
+    for (const entry of readdirSync(srcDir)) {
+      if (!entry.endsWith(".ts") || entry === "issue.ts") continue;
+      const text = readFileSync(join(srcDir, entry), "utf8");
+      assert.doesNotMatch(
+        text,
+        /^(?:export\s+)?function\s+(?:code|c)\s*\([^)]*:\s*string\)\s*:\s*string/m,
+        `src/${entry} defines a duplicate inline-code helper; import inlineCode from ./issue.js instead`,
+      );
+    }
   });
 });
 

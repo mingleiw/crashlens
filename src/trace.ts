@@ -1,5 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
+import { inlineCode as c } from "./issue.js";
 import { traceJava } from "./traceJava.js";
 
 /**
@@ -51,14 +52,6 @@ const COMPREHENSION_FRAME = /^<\w*(?:expr|comp)>$/;
 const EXTERNAL = /\b(?:json\.loads?|JSON\.parse|yaml\.\w*load|request|req|response|res)\b|\.json\(\)/;
 /** Lines longer than this are ignored: minified or generated code, and it bounds regex work. */
 const MAX_LINE = 2000;
-
-/** Inline code that survives backticks in the text. */
-export function c(text: string): string {
-  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
-  if (longest === 0) return "`" + text + "`";
-  const fence = "`".repeat(longest + 1);
-  return `${fence} ${text} ${fence}`;
-}
 
 const OPERAND = /unsupported operand type|can only concatenate|must be str|must be real number|not supported between instances/;
 

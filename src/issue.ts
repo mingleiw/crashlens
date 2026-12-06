@@ -89,7 +89,7 @@ export function issueTitle(issue: Issue): string {
   const prefix = issuePrefix(issue);
   return issue.where === null
     ? `${prefix}: ${issue.title}`
-    : `${prefix}: ${issue.title} in \`${issue.where}\``;
+    : `${prefix}: ${issue.title} in ${inlineCode(issue.where)}`;
 }
 
 /**
@@ -168,6 +168,14 @@ export function withLog(issue: Issue, lines: readonly string[]): Issue {
       { heading: "Last log lines", kind: "code", language: "", lines },
     ],
   };
+}
+
+/** Inline Markdown code span whose delimiter is longer than any backtick run inside. */
+export function inlineCode(text: string): string {
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+  if (longest === 0) return "`" + text + "`";
+  const fence = "`".repeat(longest + 1);
+  return `${fence} ${text} ${fence}`;
 }
 
 /** A code fence longer than any backtick run inside, so crash text cannot close it. */

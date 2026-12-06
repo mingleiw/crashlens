@@ -4,7 +4,7 @@ function basename(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
 }
 import type { FailureFrame, FailureLanguage, ParsedFailure } from "./failure.js";
-import type { Issue, IssueLocation, IssueSection } from "./issue.js";
+import { inlineCode, type Issue, type IssueLocation, type IssueSection } from "./issue.js";
 import { classifyFailure } from "./rules.js";
 
 const LANGUAGE: Readonly<Record<FailureLanguage, string>> = {
@@ -77,20 +77,20 @@ export function toFailureIssue(failure: ParsedFailure, input: string, text: stri
     kind: classification.kind,
     title: classification.title,
     where,
-    summary: `${summaryLead(failure)}: **${lowerFirst(classification.title)}**${where === null ? "" : ` in \`${where}\``}${sourceLine === null || where === sourceLine ? "" : ` (\`${sourceLine}\`)`}. ${classification.explanation}`,
+    summary: `${summaryLead(failure)}: **${lowerFirst(classification.title)}**${where === null ? "" : ` in ${inlineCode(where)}`}${sourceLine === null || where === sourceLine ? "" : ` (${inlineCode(sourceLine)})`}. ${classification.explanation}`,
     facts: [
       { label: "Language", value: language },
       ...(failure.errorType === null || failure.language === "sanitizer"
         ? []
-        : [{ label: "Exception", value: `\`${failure.errorType}\`` }]),
+        : [{ label: "Exception", value: inlineCode(failure.errorType) }]),
       ...(failure.language === "sanitizer" ? [{ label: "Tool", value: failure.header }] : []),
-      { label: "Message", value: code(truncate(failure.message, 240)) },
+      { label: "Message", value: inlineCode(truncate(failure.message, 240)) },
       ...(failure.wrappedBy.length === 0
         ? []
-        : [{ label: "Wrapped by", value: failure.wrappedBy.map((w) => code(truncate(w, 120))).join(" ← ") }]),
-      ...(failure.context === null ? [] : [{ label: contextLabel(failure.language), value: code(failure.context) }]),
-      ...(sourceLine === null ? [] : [{ label: "Source", value: code(sourceLine) }]),
-      ...(failure.signal === null ? [] : [{ label: "Signal", value: code(failure.signal.replace(/^\[|\]$/g, "")) }]),
+        : [{ label: "Wrapped by", value: failure.wrappedBy.map((w) => inlineCode(truncate(w, 120))).join(" ← ") }]),
+      ...(failure.context === null ? [] : [{ label: contextLabel(failure.language), value: inlineCode(failure.context) }]),
+      ...(sourceLine === null ? [] : [{ label: "Source", value: inlineCode(sourceLine) }]),
+      ...(failure.signal === null ? [] : [{ label: "Signal", value: inlineCode(failure.signal.replace(/^\[|\]$/g, "")) }]),
     ],
     sections,
     locations: locations(failure),
@@ -218,11 +218,6 @@ function lowerFirst(text: string): string {
 
 function upperFirst(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
-/** Inline code that survives backticks inside the text. */
-export function code(text: string): string {
-  return text.includes("`") ? `\`\` ${text} \`\`` : `\`${text}\``;
 }
 
 function truncate(text: string, max: number): string {
