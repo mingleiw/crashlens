@@ -122,7 +122,9 @@ capture real output as fixtures. Rendering, JSON and batch grouping then work un
 
 ## Principles
 
-These keep crashlens trustworthy. PRs should preserve them.
+These keep crashlens trustworthy. PRs should preserve them (the subprocess,
+gdb/git flag, REA CLI, and AI-isolation rules are enforced by
+`test/invariants.test.ts`).
 
 - **Never execute the target.** crashlens reads the core and binary only.
   gdb must stay in core-file mode with auto-load and debuginfod off. Features
