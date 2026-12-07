@@ -2068,7 +2068,7 @@ function toFailureIssue(failure2, input, text) {
     });
   for (const stack of failure2.extraStacks)
     sections.push({
-      heading: upperFirst2(stack.title || "Related stack"),
+      heading: upperFirst(stack.title || "Related stack"),
       kind: "code",
       language: "",
       lines: stackLines(stack.frames)
@@ -2183,9 +2183,6 @@ function signature(failure2, kind, own) {
 }
 function lowerFirst(text) {
   return /^[A-Z][a-z]/.test(text) ? text.charAt(0).toLowerCase() + text.slice(1) : text;
-}
-function upperFirst2(text) {
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 function truncate(text, max) {
   const single = text.replace(/\s+/g, " ");
@@ -3654,7 +3651,7 @@ async function traceJava(message, frames, root, allFiles) {
   const invoked = npe[1] ?? null;
   const returnOf = npe[4] ?? null;
   const culprit = npe[5] ?? null;
-  const crashMethod = await methodAt(files, crash.file, crash.line - 1, shortName(crash.function));
+  const crashMethod = await methodAt(files, crash.file, crash.line - 1, javaMethodName(crash.function));
   const result = () => hypotheses.length + steps.length === 0 ? null : { hypotheses, steps, code };
   if (returnOf !== null) {
     const name2 = /([\w$]+)\(([^)]*)\)$/.exec(returnOf);
@@ -3722,7 +3719,7 @@ async function traceJava(message, frames, root, allFiles) {
     const callerLines = await files.lines(caller.file);
     const args = callerLines === null ? null : callArgs(callerLines[caller.line - 1] ?? "", method.name);
     const arg = args?.[param];
-    const callerMethod = await methodAt(files, caller.file, caller.line - 1, shortName(caller.function));
+    const callerMethod = await methodAt(files, caller.file, caller.line - 1, javaMethodName(caller.function));
     if (arg === void 0 || callerMethod === null) return result();
     steps.push(`${inlineCode(name)} is a parameter of ${inlineCode(method.name)}, passed as ${inlineCode(arg)} at ${at2(caller.file, caller.line - 1)}.`);
     f++;
@@ -3905,18 +3902,7 @@ function similarKey(a, b) {
   if (x.replace(/[._-]/g, "") === y.replace(/[._-]/g, "")) return true;
   return Math.abs(x.length - y.length) <= 1 && editDistance(x, y) <= 1;
 }
-function editDistance(a, b) {
-  if (a.length > 200 || b.length > 200) return Infinity;
-  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i++) {
-    const row = [i];
-    for (let j = 1; j <= b.length; j++)
-      row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    prev = row;
-  }
-  return prev[b.length];
-}
-function shortName(fn) {
+function javaMethodName(fn) {
   const parts = fn.split(".");
   const last = parts[parts.length - 1];
   return last === "<init>" ? (parts[parts.length - 2] ?? "").split("$").pop() : last;
@@ -3924,17 +3910,8 @@ function shortName(fn) {
 function arity(types) {
   return types.trim() === "" ? 0 : splitTopLevel(types, true).length;
 }
-function escape(text) {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
 function stripCode(line) {
   return line.replace(/"(?:\\.|[^"\\])*"/g, '""').replace(/'(?:\\.|[^'\\])+'/g, "''").replace(/\/\/.*$/, "");
-}
-function callArgs(text, name) {
-  const m = new RegExp(`(?:^|[^\\w$])${escape(name)}\\s*\\(`).exec(text);
-  if (m === null) return null;
-  const inner = balanced(text, m.index + m[0].length - 1);
-  return inner === null ? null : splitTopLevel(inner).map((a) => a.trim());
 }
 function callOn(line, name) {
   const m = new RegExp(`((?:this|${ID})(?:\\s*\\.\\s*${ID})*\\s*\\.\\s*)?(?<![\\w$])${escape(name)}\\s*\\(`).exec(line);
@@ -4283,13 +4260,13 @@ async function traceValue(kind, message, frames, root, allFiles) {
       const caller = frames[f + 1];
       const callerLine = caller === void 0 ? void 0 : (await files.lines(caller.file))?.[caller.line - 1];
       if (caller === void 0 || callerLine === void 0) {
-        steps.push(`${inlineCode(name2)} is a parameter of ${inlineCode(shortName2(frame2.function))}; its caller is not in the stack.`);
+        steps.push(`${inlineCode(name2)} is a parameter of ${inlineCode(shortName(frame2.function))}; its caller is not in the stack.`);
         break;
       }
-      const args = callArgs2(callerLine, shortName2(frame2.function));
+      const args = callArgs(callerLine, shortName(frame2.function));
       const arg = args === null ? null : argumentFor(fn, args, name2, lang);
       if (arg === null) break;
-      steps.push(`${inlineCode(name2)} is a parameter of ${inlineCode(shortName2(frame2.function))}, passed as ${inlineCode(arg)} at ${at2(caller.file, caller.line - 1)}.`);
+      steps.push(`${inlineCode(name2)} is a parameter of ${inlineCode(shortName(frame2.function))}, passed as ${inlineCode(arg)} at ${at2(caller.file, caller.line - 1)}.`);
       const simple = new RegExp(`^(${IDENT})$`).exec(arg);
       if (simple === null && throughField(arg)) continue;
       const produced = simple === null ? offCall(arg) : null;
@@ -4460,7 +4437,7 @@ function targetOf(kind, message, line, column) {
   if (kind === "node-undefined-access" || kind === "node-undefined-write") {
     const prop = /\((?:reading|setting) '(.*)'\)/.exec(message)?.[1];
     if (prop === void 0) return null;
-    pattern = /^\d+$/.test(prop) ? new RegExp(`(${path})\\s*\\[\\s*${prop}\\s*\\]`) : new RegExp(`(${path})\\s*\\??\\.\\s*${escape2(prop)}\\b`);
+    pattern = /^\d+$/.test(prop) ? new RegExp(`(${path})\\s*\\[\\s*${prop}\\s*\\]`) : new RegExp(`(${path})\\s*\\??\\.\\s*${escape(prop)}\\b`);
   } else if (kind === "python-none") {
     const attr = /has no attribute '(\w+)'/.exec(message)?.[1];
     pattern = attr !== void 0 ? new RegExp(`(${path})\\.${attr}\\b`) : /not iterable/.test(message) ? new RegExp(`\\bin\\s+(${path})`) : new RegExp(`(${path})\\s*\\[`);
@@ -4468,7 +4445,7 @@ function targetOf(kind, message, line, column) {
     const quoted = /['"](.*)['"]\s*$/.exec(message.trim());
     key = quoted?.[1] ?? null;
     if (key === null) return null;
-    pattern = new RegExp(`(${path})\\s*\\[\\s*['"]${escape2(key)}['"]\\s*\\]`);
+    pattern = new RegExp(`(${path})\\s*\\[\\s*['"]${escape(key)}['"]\\s*\\]`);
   }
   if (pattern === null) return null;
   const matches = [...line.matchAll(new RegExp(pattern.source, "g"))];
@@ -4499,9 +4476,9 @@ function computedKey(line, key) {
   return { expr: chosen.expr, root: new RegExp(`^${IDENT}`).exec(chosen.expr)?.[0], key, computed: chosen.computed };
 }
 function functionStart(lines, index, fnName, lang) {
-  const name = shortName2(fnName);
+  const name = shortName(fnName);
   if (name === "" || name.includes("<")) return null;
-  const n = escape2(name);
+  const n = escape(name);
   const generics = "(?:<[^>()]*>)?";
   const patterns = lang === "python" ? [new RegExp(`^\\s*(?:async\\s+)?def\\s+${n}\\s*\\(`)] : [
     new RegExp(`function\\s*\\*?\\s*${n}\\s*${generics}\\s*\\(`),
@@ -4518,7 +4495,7 @@ function functionStart(lines, index, fnName, lang) {
   return null;
 }
 function params(text, name, lang) {
-  const arrow = new RegExp(`${escape2(name)}\\s*[:=]\\s*(?:async\\s*)?(${IDENT})\\s*=>`).exec(text);
+  const arrow = new RegExp(`${escape(name)}\\s*[:=]\\s*(?:async\\s*)?(${IDENT})\\s*=>`).exec(text);
   if (arrow !== null) return { params: [arrow[1]], rest: -1 };
   const open3 = text.indexOf("(", text.indexOf(name) + name.length);
   if (open3 === -1) return { params: [], rest: -1 };
@@ -4536,7 +4513,7 @@ function argumentFor(fn, args, name, lang) {
   const position = fn.params.indexOf(name);
   if (position === -1) return null;
   if (lang === "python") {
-    const keyword = args.find((a) => new RegExp(`^${escape2(name)}\\s*=(?!=)`).test(a));
+    const keyword = args.find((a) => new RegExp(`^${escape(name)}\\s*=(?!=)`).test(a));
     if (keyword !== void 0) return keyword.replace(/^[^=]*=/, "").trim();
     if (fn.rest !== -1 && fn.rest <= position) return null;
   }
@@ -4545,7 +4522,7 @@ function argumentFor(fn, args, name, lang) {
   return positional[position]?.trim() ?? null;
 }
 function assignment(lines, from, before, name, lang) {
-  const n = escape2(name);
+  const n = escape(name);
   const patterns = lang === "python" ? [
     new RegExp(`^\\s*(?:${IDENT}\\s*,\\s*)*${n}\\s*(?:,\\s*${IDENT}\\s*)*(?::[^=]+)?=(?!=)(.*)$`),
     new RegExp(`^\\s*(?:async\\s+)?for\\s+(?:.*\\b)?${n}\\b.*?\\s+in\\s+(.+?):\\s*$`),
@@ -4566,8 +4543,8 @@ function assignment(lines, from, before, name, lang) {
   }
   return null;
 }
-function callArgs2(line, name) {
-  const match = new RegExp(`(?:^|[^\\w$])${escape2(name)}\\s*\\(`).exec(line);
+function callArgs(line, name) {
+  const match = new RegExp(`(?:^|[^\\w$])${escape(name)}\\s*\\(`).exec(line);
   if (match === null) return null;
   const inner = balanced(line, match.index + match[0].length - 1);
   return inner === null ? null : splitTopLevel(inner).map((a) => a.trim());
@@ -4801,7 +4778,7 @@ async function writtenKeys(allFiles, files, lang) {
 }
 async function builtWithout(key, names, frames, files, lang, allFiles) {
   const read = /* @__PURE__ */ new Set();
-  const access = (n) => lang === "python" ? new RegExp(`\\b${escape2(n)}(?:\\[\\s*["'](\\w+)["']\\s*\\]|\\.get\\(\\s*["'](\\w+)["'])`, "g") : new RegExp(`\\b${escape2(n)}(?:\\??\\.(${IDENT})|\\[\\s*["'](\\w+)["']\\s*\\])`, "g");
+  const access = (n) => lang === "python" ? new RegExp(`\\b${escape(n)}(?:\\[\\s*["'](\\w+)["']\\s*\\]|\\.get\\(\\s*["'](\\w+)["'])`, "g") : new RegExp(`\\b${escape(n)}(?:\\??\\.(${IDENT})|\\[\\s*["'](\\w+)["']\\s*\\])`, "g");
   for (const file of new Set(frames.map((f) => f.file))) {
     const text = (await files.lines(file))?.join("\n") ?? "";
     for (const n of names) for (const m of text.matchAll(access(n))) read.add(m[1] ?? m[2]);
@@ -4834,9 +4811,10 @@ function similar(a, b) {
   if (x === y) return true;
   if (Math.min(x.length, y.length) < 4) return false;
   if (x.startsWith(y) || y.startsWith(x)) return true;
-  return Math.max(x.length, y.length) >= 6 && editDistance2(x, y) <= 2;
+  return Math.max(x.length, y.length) >= 6 && editDistance(x, y) <= 2;
 }
-function editDistance2(a, b) {
+function editDistance(a, b) {
+  if (a.length > 200 || b.length > 200) return Infinity;
   let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i++) {
     const row = [i];
@@ -4846,7 +4824,7 @@ function editDistance2(a, b) {
   }
   return prev[b.length];
 }
-function shortName2(fn) {
+function shortName(fn) {
   const name = fn.replace(/^async\s+/, "").replace(/\s*\[as \w+\]$/, "");
   return name.slice(name.lastIndexOf(".") + 1);
 }
@@ -4857,7 +4835,7 @@ function numbered(lines, start) {
 function unique(items) {
   return [...new Set(items)];
 }
-function escape2(text) {
+function escape(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 var Files = class {
@@ -4907,14 +4885,14 @@ var Files = class {
    */
   async moduleFile(mod, near, lang, allFiles) {
     const source = (await this.lines(near))?.join("\n") ?? "";
-    const m = escape2(mod);
+    const m = escape(mod);
     const spec = lang === "js" ? new RegExp(`\\b${m}\\s*=\\s*require\\(\\s*["']([^"']+)["']`).exec(source)?.[1] ?? new RegExp(`import\\s+(?:\\*\\s+as\\s+)?${m}\\s+from\\s+["']([^"']+)["']`).exec(source)?.[1] ?? null : new RegExp(`^\\s*from\\s+([\\w.]+)\\s+import\\s+(?:.*,\\s*)?${m}\\b`, "m").exec(source)?.[1]?.concat(`.${mod}`) ?? new RegExp(`^\\s*import\\s+([\\w.]*\\b${m})\\b`, "m").exec(source)?.[1] ?? null;
     return this.resolveSpec(spec ?? mod, near, lang, allFiles);
   }
   /** The file a function imported by name comes from: `from x import name`, `{ name } = require("./x")`, `import { name } from "./x"`. */
   async importedFrom(name, near, lang, allFiles) {
     const source = (await this.lines(near))?.join("\n") ?? "";
-    const n = escape2(name);
+    const n = escape(name);
     const spec = lang === "js" ? new RegExp(`\\{[^}]*\\b${n}\\b[^}]*\\}\\s*=\\s*require\\(\\s*["']([^"']+)["']`).exec(source)?.[1] ?? new RegExp(`import\\s*\\{[^}]*\\b${n}\\b[^}]*\\}\\s*from\\s*["']([^"']+)["']`).exec(source)?.[1] ?? new RegExp(`(?:const|let|var)\\s+${n}\\s*=\\s*require\\(\\s*["']([^"']+)["']`).exec(source)?.[1] ?? new RegExp(`import\\s+${n}\\s+from\\s*["']([^"']+)["']`).exec(source)?.[1] : new RegExp(`^\\s*from\\s+([\\w.]+)\\s+import\\s+[^\\n]*\\b${n}\\b`, "m").exec(source)?.[1];
     return spec === void 0 ? void 0 : this.resolveSpec(spec, near, lang, allFiles);
   }
@@ -4977,7 +4955,7 @@ var Files = class {
       const cls = await this.classRegion(className, producer.file, lang, allFiles);
       if (cls !== null) regions.push(cls);
     }
-    const f = escape2(field);
+    const f = escape(field);
     const source = `(${IDENT}(?:\\.${IDENT})*)`;
     const patterns = lang === "python" ? [
       new RegExp(`(?:^|[\\s(,])(?:self\\.)?${f}\\s*=(?!=)\\s*(${source}\\.get\\(\\s*["']([^"']+)["'][^)]*\\))`),
@@ -5003,7 +4981,7 @@ var Files = class {
   /** The body of `class name`, from the file `near` imports it from, `near` itself, or the one file that defines it. */
   async classRegion(name, near, lang, allFiles) {
     const imported = await this.importedFrom(name, near, lang, allFiles);
-    const head = new RegExp(`^\\s*(?:export\\s+)?(?:default\\s+)?class\\s+${escape2(name)}\\b`);
+    const head = new RegExp(`^\\s*(?:export\\s+)?(?:default\\s+)?class\\s+${escape(name)}\\b`);
     const candidates = imported === void 0 ? [near] : imported === null ? [] : [imported];
     if (imported === void 0) {
       const all = (await allFiles()).filter((f) => LANG[extname2(f)] === lang && f !== near).slice(0, MAX_SCANNED_FILES);
@@ -5058,7 +5036,7 @@ var Files = class {
   /** The line that sets `key` in the literal starting at `at.index`, else the literal's first line. */
   async keyLine(at2, key) {
     const lines = await this.lines(at2.file) ?? [];
-    const pattern = new RegExp(`(?:^|[{,\\s])["']?${escape2(key)}["']?\\s*:`);
+    const pattern = new RegExp(`(?:^|[{,\\s])["']?${escape(key)}["']?\\s*:`);
     for (let i = at2.index; i < Math.min(lines.length, at2.index + 200); i++) if (pattern.test(lines[i])) return i;
     return at2.index;
   }
@@ -5079,7 +5057,7 @@ var Files = class {
     if (lang === "python")
       for (const m of text.matchAll(new RegExp(`\\b(${IDENT})\\.(${IDENT})\\b`, "g"))) {
         const file = await this.moduleFile(m[1], def.file, lang, allFiles);
-        const found = file === null ? null : await this.literalIn(file, new RegExp(`^${escape2(m[2])}\\s*(?::[^=]+)?=\\s*\\{`));
+        const found = file === null ? null : await this.literalIn(file, new RegExp(`^${escape(m[2])}\\s*(?::[^=]+)?=\\s*\\{`));
         if (found !== null) out.push(found);
       }
     const bare = new RegExp(`^(${IDENT})$`).exec(text);
@@ -5092,7 +5070,7 @@ var Files = class {
       if (top !== null) return this.shapesOf(top.rhs, { ...def, lines: fileLines, start: 0 }, lang, allFiles, depth + 1);
       if (lang === "python") {
         const imported = await this.importedFrom(name, def.file, lang, allFiles);
-        const found = typeof imported === "string" ? await this.literalIn(imported, new RegExp(`^${escape2(name)}\\s*(?::[^=]+)?=\\s*\\{`)) : null;
+        const found = typeof imported === "string" ? await this.literalIn(imported, new RegExp(`^${escape(name)}\\s*(?::[^=]+)?=\\s*\\{`)) : null;
         if (found !== null) out.push(found);
       }
     }
