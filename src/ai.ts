@@ -2,7 +2,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { renderIssueMarkdown, type Issue } from "./issue.js";
 import { err, ok, type Result } from "./result.js";
 
-export const DEFAULT_AI_MODEL = "claude-opus-5-5";
+const DEFAULT_AI_MODEL = "claude-opus-5-5";
 
 const SYSTEM = `You help a developer understand and fix a failure in their own program.
 

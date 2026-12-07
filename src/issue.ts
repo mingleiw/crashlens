@@ -179,7 +179,7 @@ export function inlineCode(text: string): string {
 }
 
 /** A code fence longer than any backtick run inside, so crash text cannot close it. */
-export function fenceFor(lines: readonly string[]): string {
+function fenceFor(lines: readonly string[]): string {
   const longest = Math.max(0, ...lines.map((line) => Math.max(0, ...(line.match(/`+/g) ?? []).map((run) => run.length))));
   return "`".repeat(Math.max(3, longest + 1));
 }
