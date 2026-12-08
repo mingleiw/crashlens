@@ -5,7 +5,7 @@ function basename(path: string): string {
 }
 import type { FailureFrame, FailureLanguage, ParsedFailure } from "./failure.js";
 import { inlineCode, type Issue, type IssueLocation, type IssueSection } from "./issue.js";
-import { classifyFailure } from "./rules.js";
+import { classifyFailure, upperFirst } from "./rules.js";
 
 const LANGUAGE: Readonly<Record<FailureLanguage, string>> = {
   go: "Go",
@@ -214,10 +214,6 @@ function signature(failure: ParsedFailure, kind: string, own: readonly FailureFr
 /** "Nil pointer" → "nil pointer", but keep names like "RefCell" or "NULL" intact. */
 function lowerFirst(text: string): string {
   return /^[A-Z][a-z]/.test(text) ? text.charAt(0).toLowerCase() + text.slice(1) : text;
-}
-
-function upperFirst(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 function truncate(text: string, max: number): string {

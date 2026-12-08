@@ -602,7 +602,7 @@ function assignment(
 }
 
 /** Arguments of the first call to `name` on the line, split at top-level commas. */
-function callArgs(line: string, name: string): string[] | null {
+export function callArgs(line: string, name: string): string[] | null {
   const match = new RegExp(`(?:^|[^\\w$])${escape(name)}\\s*\\(`).exec(line);
   if (match === null) return null;
   const inner = balanced(line, match.index + match[0].length - 1);
@@ -974,7 +974,8 @@ function similar(a: string, b: string): boolean {
   return Math.max(x.length, y.length) >= 6 && editDistance(x, y) <= 2;
 }
 
-function editDistance(a: string, b: string): number {
+export function editDistance(a: string, b: string): number {
+  if (a.length > 200 || b.length > 200) return Infinity;
   let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i++) {
     const row = [i];
@@ -1000,7 +1001,7 @@ function unique(items: readonly string[]): string[] {
   return [...new Set(items)];
 }
 
-function escape(text: string): string {
+export function escape(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 

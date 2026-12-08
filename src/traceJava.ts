@@ -1,6 +1,17 @@
 import { basename, dirname, extname, relative, sep } from "node:path";
 import { inlineCode as c } from "./issue.js";
-import { balanced, Files, numbered, splitTopLevel, type TraceCode, type TraceFrame, type TraceResult } from "./trace.js";
+import {
+  balanced,
+  callArgs,
+  editDistance,
+  escape,
+  Files,
+  numbered,
+  splitTopLevel,
+  type TraceCode,
+  type TraceFrame,
+  type TraceResult,
+} from "./trace.js";
 
 /**
  * Value trace for Java, driven by the JDK's helpful NullPointerException
@@ -86,7 +97,7 @@ export async function traceJava(
   const invoked = npe[1] ?? null;
   const returnOf = npe[4] ?? null;
   const culprit = npe[5] ?? null;
-  const crashMethod = await methodAt(files, crash.file, crash.line - 1, shortName(crash.function));
+  const crashMethod = await methodAt(files, crash.file, crash.line - 1, javaMethodName(crash.function));
   const result = () => (hypotheses.length + steps.length === 0 ? null : { hypotheses, steps, code });
 
   // The return value of a method: the producer is that call on the crash line.
@@ -163,7 +174,7 @@ export async function traceJava(
     const callerLines = await files.lines(caller.file);
     const args = callerLines === null ? null : callArgs(callerLines[caller.line - 1] ?? "", method.name);
     const arg = args?.[param];
-    const callerMethod = await methodAt(files, caller.file, caller.line - 1, shortName(caller.function));
+    const callerMethod = await methodAt(files, caller.file, caller.line - 1, javaMethodName(caller.function));
     if (arg === undefined || callerMethod === null) return result();
     steps.push(`${c(name)} is a parameter of ${c(method.name)}, passed as ${c(arg)} at ${at(caller.file, caller.line - 1)}.`);
     f++;
@@ -390,20 +401,8 @@ function similarKey(a: string, b: string): boolean {
   return Math.abs(x.length - y.length) <= 1 && editDistance(x, y) <= 1;
 }
 
-function editDistance(a: string, b: string): number {
-  if (a.length > 200 || b.length > 200) return Infinity;
-  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i++) {
-    const row = [i];
-    for (let j = 1; j <= b.length; j++)
-      row[j] = Math.min((prev[j] as number) + 1, (row[j - 1] as number) + 1, (prev[j - 1] as number) + (a[i - 1] === b[j - 1] ? 0 : 1));
-    prev = row;
-  }
-  return prev[b.length] as number;
-}
-
 /** `com.acme.App.main` → `main`; constructors (`<init>`) → the class name. */
-function shortName(fn: string): string {
+function javaMethodName(fn: string): string {
   const parts = fn.split(".");
   const last = parts[parts.length - 1] as string;
   return last === "<init>" ? ((parts[parts.length - 2] ?? "").split("$").pop() as string) : last;
@@ -413,20 +412,9 @@ function arity(types: string): number {
   return types.trim() === "" ? 0 : splitTopLevel(types, true).length;
 }
 
-function escape(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 /** The line without string and char literals or a trailing `//` comment, for brace counting and matching. */
 function stripCode(line: string): string {
   return line.replace(/"(?:\\.|[^"\\])*"/g, '""').replace(/'(?:\\.|[^'\\])+'/g, "''").replace(/\/\/.*$/, "");
-}
-
-function callArgs(text: string, name: string): string[] | null {
-  const m = new RegExp(`(?:^|[^\\w$])${escape(name)}\\s*\\(`).exec(text);
-  if (m === null) return null;
-  const inner = balanced(text, m.index + m[0].length - 1);
-  return inner === null ? null : splitTopLevel(inner).map((a) => a.trim());
 }
 
 /** The call `recv.name(...)` (or `name(...)`) on a line, with its receiver chain. */
