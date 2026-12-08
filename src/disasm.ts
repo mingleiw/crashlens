@@ -12,23 +12,6 @@ const OBJDUMP_TIMEOUT_MS = 30_000;
 const BEFORE = 16;
 const AFTER = 4;
 
-/**
- * Disassemble one function of the binary on disk with objdump (static: reads
- * the file, never runs it) and keep a window around `target`. The marked line
- * is the instruction containing `target`. Returns null when objdump is missing
- * or prints nothing for the range.
- */
-export async function disassembleAround(
-  binaryPath: string,
-  start: bigint,
-  end: bigint,
-  target: bigint,
-  objdump = "objdump",
-): Promise<DisasmLine[] | null> {
-  const lines = await disassembleFunction(binaryPath, start, end, objdump);
-  return lines === null ? null : windowAround(lines, target);
-}
-
 /** Every instruction of one function, or null when objdump is missing or fails. */
 export function disassembleFunction(
   binaryPath: string,
