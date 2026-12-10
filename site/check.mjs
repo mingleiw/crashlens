@@ -2,16 +2,17 @@
 // fixture: same parse, same classification, same report, same signature.
 // Run after `npm run build && node site/build.mjs`.
 import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { parseFailure } from "../dist/src/failure.js";
 import { toFailureIssue } from "../dist/src/failureIssue.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const dist = process.argv[2] ? resolve(process.argv[2]) : join(root, "site/dist");
 const context = { TextEncoder };
 vm.createContext(context);
-vm.runInContext(`${readFileSync(join(root, "site/dist/crashlens.js"), "utf8")};this.crashlens = crashlens;`, context);
+vm.runInContext(`${readFileSync(join(dist, "crashlens.js"), "utf8")};this.crashlens = crashlens;`, context);
 
 let checked = 0;
 for (const dir of ["failures", "panics"]) {
