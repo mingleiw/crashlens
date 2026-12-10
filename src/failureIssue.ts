@@ -100,7 +100,7 @@ export function toFailureIssue(failure: ParsedFailure, input: string, text: stri
     confidence: classification.confidence,
     warnings: warnings(failure, own.length),
     evidence: [
-      `Input: \`${input}\` (sha256 \`${createHash("sha256").update(text).digest("hex")}\`)`,
+      `Input: ${inlineCode(input)} (sha256 ${inlineCode(createHash("sha256").update(text).digest("hex"))})`,
       `Parsed as ${language} ${failure.header} output; ${failure.frames.length} frame${failure.frames.length === 1 ? "" : "s"}, ${own.length} in your code.`,
     ],
     limitations: [

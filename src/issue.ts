@@ -111,7 +111,7 @@ export function renderIssueMarkdown(issue: Issue, depth = 0): string {
     "| --- | --- |",
     ...issue.facts.map((fact) => `| ${fact.label} | ${cell(fact.value)} |`),
     `| Classification confidence | ${issue.confidence} |`,
-    `| Signature | \`${issue.signature}\` |`,
+    `| Signature | ${inlineCode(issue.signature)} |`,
     "",
   ];
   for (const section of issue.sections) {
@@ -179,7 +179,7 @@ export function inlineCode(text: string): string {
 }
 
 /** A code fence longer than any backtick run inside, so crash text cannot close it. */
-function fenceFor(lines: readonly string[]): string {
+export function fenceFor(lines: readonly string[]): string {
   const longest = Math.max(0, ...lines.map((line) => Math.max(0, ...(line.match(/`+/g) ?? []).map((run) => run.length))));
   return "`".repeat(Math.max(3, longest + 1));
 }

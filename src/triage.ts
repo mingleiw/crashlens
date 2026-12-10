@@ -4,6 +4,7 @@ import { classify, refineWithFrames, type Classification } from "./classify.js";
 import { disassembleFunction, sourceLines, windowAround, type DisasmLine } from "./disasm.js";
 import { binaryBuildId, coreImageBuildId, describeLinkedAddress, elfLayout, functionRanges, readCoreBytes, type FunctionRange } from "./elf.js";
 import { inspectWithGdb, type GdbInstruction, type GdbReport } from "./gdb.js";
+import { inlineCode } from "./issue.js";
 import { traceNullCall, type NullCallTrace, type Slot } from "./nullCall.js";
 import { parseNtFile } from "./ntFile.js";
 import {
@@ -278,8 +279,8 @@ async function readNullCall(
     if (where.kind === "binary" || where.kind === "binary-function") {
       const place = await describeLinkedAddress(options.binaryPath, where.moduleOffset).catch(() => null);
       builtIn = place?.section != null && BUILT_IN_SECTIONS.test(place.section);
-      region = `the binary's ${place?.section ?? "image"} at link address ${hex(where.moduleOffset)}${place?.symbol == null ? "" : ` (\`${place.symbol.name}${place.symbol.offset === 0n ? "" : `+${hex(place.symbol.offset)}`}\`${place.symbol.file === null ? "" : ` from ${place.symbol.file}`})`}`;
-    } else if (where.kind === "other-module") region = `\`${where.module}\`+${hex(where.moduleOffset)}`;
+      region = `the binary's ${place?.section ?? "image"} at link address ${hex(where.moduleOffset)}${place?.symbol == null ? "" : ` (${inlineCode(`${place.symbol.name}${place.symbol.offset === 0n ? "" : `+${hex(place.symbol.offset)}`}`)}${place.symbol.file === null ? "" : ` from ${place.symbol.file}`})`}`;
+    } else if (where.kind === "other-module") region = `${inlineCode(where.module)}+${hex(where.moduleOffset)}`;
     else if (sp !== null && base <= sp + STACK_REACH && base + STACK_REACH >= sp) region = "the stack";
     else if (where.kind === "unmapped") region = "memory not backed by a file (heap or mmap)";
     return { slot, role, baseValue: base, value: bytes === null ? null : bytes.readBigUInt64LE(0), region, builtIn, line: null };

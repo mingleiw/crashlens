@@ -1,4 +1,4 @@
-import type { Issue, IssueSection } from "./issue.js";
+import { inlineCode, type Issue, type IssueSection } from "./issue.js";
 import { nativeHypotheses } from "./nativeHints.js";
 import { formatLocation, hex } from "./symbolize.js";
 import type { TriageFrame, TriageReport } from "./triage.js";
@@ -33,7 +33,7 @@ export function toCoreIssue(report: TriageReport): Issue {
     const f = report.focus;
     const origin = f.fromUnwindTables ? " (no symbol; boundaries from .eh_frame)" : "";
     sections.push({
-      heading: f.reason === "fault" ? `Function around the fault: \`${f.name}\`` : `Call site in your binary: \`${f.name}\``,
+      heading: f.reason === "fault" ? `Function around the fault: ${inlineCode(f.name)}` : `Call site in your binary: ${inlineCode(f.name)}`,
       kind: "code",
       language: "asm",
       lines: [
@@ -44,7 +44,7 @@ export function toCoreIssue(report: TriageReport): Issue {
   }
   for (const fn of report.decompiled)
     sections.push({
-      heading: `Decompiled ${fn.role === "caller" ? "caller " : ""}\`${fn.name}\` (REA + ${fn.provider ?? "decompiler"}: decompiler output, not your source)`,
+      heading: `Decompiled ${fn.role === "caller" ? "caller " : ""}${inlineCode(fn.name)} (REA + ${fn.provider ?? "decompiler"}: decompiler output, not your source)`,
       kind: "code",
       language: "c",
       lines: fn.pseudocode.split("\n"),
@@ -55,7 +55,7 @@ export function toCoreIssue(report: TriageReport): Issue {
       kind: "list",
       items: report.relevantRegisters.map(
         (entry) =>
-          `\`${entry.name}\` = \`${hex(entry.value)}\`${entry.value === 0n ? " ← NULL" : ""}`,
+          `${inlineCode(entry.name)} = ${inlineCode(hex(entry.value))}${entry.value === 0n ? " ← NULL" : ""}`,
       ),
     });
 
@@ -68,7 +68,7 @@ export function toCoreIssue(report: TriageReport): Issue {
     facts: [
       {
         label: "Program",
-        value: `\`${report.program}\`${crash.historicalPid === null ? "" : ` (pid ${crash.historicalPid} at crash time)`}`,
+        value: `${inlineCode(report.program)}${crash.historicalPid === null ? "" : ` (pid ${crash.historicalPid} at crash time)`}`,
       },
       {
         label: "Signal",
@@ -79,22 +79,22 @@ export function toCoreIssue(report: TriageReport): Issue {
         value:
           crash.signal?.faultAddress == null
             ? "not recorded"
-            : `\`${hex(crash.signal.faultAddress)}\``,
+            : inlineCode(hex(crash.signal.faultAddress)),
       },
       {
         label: "Program counter",
-        value: report.pc === null ? "not recorded" : `\`${hex(report.pc)}\``,
+        value: report.pc === null ? "not recorded" : inlineCode(hex(report.pc)),
       },
       {
         label: "Location",
         value:
           report.faultLocation === null
             ? "unknown"
-            : `\`${formatLocation(report.faultLocation)}\``,
+            : inlineCode(formatLocation(report.faultLocation)),
       },
       ...(where?.source == null
         ? []
-        : [{ label: "Source", value: `\`${where.source}\`` }]),
+        : [{ label: "Source", value: inlineCode(where.source) }]),
       ...(report.buildId.status === "unknown"
         ? []
         : [
@@ -102,8 +102,8 @@ export function toCoreIssue(report: TriageReport): Issue {
               label: "Build ID",
               value:
                 report.buildId.status === "match"
-                  ? `matches the core (\`${report.buildId.binary?.slice(0, 12)}…\`)`
-                  : `**mismatch**: binary \`${report.buildId.binary?.slice(0, 12)}…\`, core \`${report.buildId.core?.slice(0, 12)}…\``,
+                  ? `matches the core (${inlineCode(`${report.buildId.binary?.slice(0, 12)}…`)})`
+                  : `**mismatch**: binary ${inlineCode(`${report.buildId.binary?.slice(0, 12)}…`)}, core ${inlineCode(`${report.buildId.core?.slice(0, 12)}…`)}`,
             },
           ]),
     ],
@@ -122,9 +122,9 @@ export function toCoreIssue(report: TriageReport): Issue {
     confidence: classification.confidence,
     warnings: report.warnings,
     evidence: [
-      `Core: \`${report.corePath}\` (sha256 \`${crash.coreSha256}\`)`,
-      `Binary: \`${report.binaryPath}\` (sha256 \`${report.layout.binarySha256}\`, ${report.layout.imageType})`,
-      `REA evidence: crash \`${crash.evidenceId}\`, layout ${report.layout.evidenceId === null ? "read from the ELF headers by crashlens" : `\`${report.layout.evidenceId}\``}${report.decompiled.map((fn) => `, decompilation of ${fn.name} \`${fn.evidenceId}\``).join("")}`,
+      `Core: ${inlineCode(report.corePath)} (sha256 ${inlineCode(crash.coreSha256)})`,
+      `Binary: ${inlineCode(report.binaryPath)} (sha256 ${inlineCode(report.layout.binarySha256)}, ${report.layout.imageType})`,
+      `REA evidence: crash ${inlineCode(crash.evidenceId)}, layout ${report.layout.evidenceId === null ? "read from the ELF headers by crashlens" : inlineCode(report.layout.evidenceId)}${report.decompiled.map((fn) => `, decompilation of ${fn.name} ${inlineCode(fn.evidenceId)}`).join("")}`,
       `gdb: ${report.gdb.status}${report.gdb.reason === undefined ? "" : ` (${report.gdb.reason})`}`,
       ...(report.layout.mitigations === null
         ? []
@@ -145,11 +145,11 @@ function summary(report: TriageReport, whereName: string): string {
     classification.kind === "null-function-call"
       ? report.nullCall == null
         ? ""
-        : ` The indirect call \`${report.nullCall.trace.callText}\` at \`${hex(report.nullCall.trace.callAddress)}\` in \`${report.nullCall.caller}\` jumped to address 0.`
+        : ` The indirect call ${inlineCode(report.nullCall.trace.callText)} at ${inlineCode(hex(report.nullCall.trace.callAddress))} in ${inlineCode(report.nullCall.caller)} jumped to address 0.`
       : report.firstOwnFrame !== null && report.frames[0] !== undefined
-      ? ` The crash happened inside \`${frameName(report.frames[0])}\`, called from \`${whereName}\` in your binary.`
+      ? ` The crash happened inside ${inlineCode(frameName(report.frames[0]))}, called from ${inlineCode(whereName)} in your binary.`
       : "";
-  return `\`${report.program}\` crashed with **${classification.signalName}**: ${classification.title.toLowerCase()} at \`${whereName}\`.${inLibrary} ${classification.explanation}`;
+  return `${inlineCode(report.program)} crashed with **${classification.signalName}**: ${classification.title.toLowerCase()} at ${inlineCode(whereName)}.${inLibrary} ${classification.explanation}`;
 }
 
 function frameName(frame: TriageFrame): string {

@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, sep } from "node:path";
-import type { Issue, IssueLocation, IssueSection } from "./issue.js";
+import { inlineCode, type Issue, type IssueLocation, type IssueSection } from "./issue.js";
 import { traceValue, type TraceFrame } from "./trace.js";
 
 /** How many distinct locations get a code snippet. */
@@ -80,7 +80,7 @@ export async function attachSource(issue: Issue, root: string): Promise<Issue> {
     });
   }
   if (snippets.length === 0)
-    return { ...issue, evidence: [...issue.evidence, `Source: none of the failing lines were found under \`${root}\``] };
+    return { ...issue, evidence: [...issue.evidence, `Source: none of the failing lines were found under ${inlineCode(root)}`] };
 
   const sections: IssueSection[] = snippets.map((s) => ({
     heading: `Code: ${s.path}:${s.location.line} (${s.location.function})`,
@@ -95,7 +95,7 @@ export async function attachSource(issue: Issue, root: string): Promise<Issue> {
     sections.push({
       heading: "Last change to these lines",
       kind: "list",
-      items: [`All ${blamed.length} lines: ${b.author}, ${b.date}, \`${b.commit}\` "${b.summary}"`],
+      items: [`All ${blamed.length} lines: ${b.author}, ${b.date}, ${inlineCode(b.commit)} "${b.summary}"`],
     });
   } else if (blamed.length > 0)
     sections.push({
@@ -104,8 +104,8 @@ export async function attachSource(issue: Issue, root: string): Promise<Issue> {
       items: blamed.map((s) => {
         const b = s.blame as Blame;
         return b.commit === "uncommitted"
-          ? `\`${s.path}:${s.location.line}\`: not committed yet (local change)`
-          : `\`${s.path}:${s.location.line}\`: ${b.author}, ${b.date}, \`${b.commit}\` "${b.summary}"`;
+          ? `${inlineCode(`${s.path}:${s.location.line}`)}: not committed yet (local change)`
+          : `${inlineCode(`${s.path}:${s.location.line}`)}: ${b.author}, ${b.date}, ${inlineCode(b.commit)} "${b.summary}"`;
       }),
     });
   // Code goes right after the stack trace, before secondary stacks and logs.
@@ -146,7 +146,7 @@ export async function attachSource(issue: Issue, root: string): Promise<Issue> {
         : issue.nextSteps,
     evidence: [
       ...issue.evidence,
-      `Source: ${snippets.length} location${snippets.length === 1 ? "" : "s"} read from \`${root}\``,
+      `Source: ${snippets.length} location${snippets.length === 1 ? "" : "s"} read from ${inlineCode(root)}`,
       ...(trace === null ? [] : ["Value trace and hypotheses: static reading of the source, not execution; verify before acting."]),
     ],
   };
