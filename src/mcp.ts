@@ -4,7 +4,7 @@ import type { Readable, Writable } from "node:stream";
 import { analyzeCore, analyzeFile, analyzeText, type Analysis } from "./analyze.js";
 import { renderBatchMarkdown, triageBatch } from "./batch.js";
 import { isPositionIndependent } from "./elf.js";
-import { renderIssueMarkdown, type Issue } from "./issue.js";
+import { fenceFor, renderIssueMarkdown, type Issue } from "./issue.js";
 import { decompileFunction, type ReaCommand } from "./rea.js";
 import { attachSource } from "./source.js";
 
@@ -253,7 +253,8 @@ async function callTool(name: string, args: Record<string, unknown>, options: Mc
             : "";
         throw new ToolError(`${result.error.message}${hint} Decompiling needs Ghidra 12.1.x in GHIDRA_INSTALL_DIR and a JDK.`);
       }
-      return `Decompiled ${name} (REA + ${result.value.provider ?? "decompiler"}: decompiler output, not the original source; Evidence ${result.value.evidenceId})\n\n\`\`\`c\n${result.value.pseudocode}\n\`\`\``;
+      const fence = fenceFor(result.value.pseudocode.split("\n"));
+      return `Decompiled ${name} (REA + ${result.value.provider ?? "decompiler"}: decompiler output, not the original source; Evidence ${result.value.evidenceId})\n\n${fence}c\n${result.value.pseudocode}\n${fence}`;
     }
     case "analyze_crash_folder": {
       const result = await triageBatch({

@@ -1,4 +1,5 @@
 import type { FailureLanguage, ParsedFailure } from "./failure.js";
+import { inlineCode } from "./issue.js";
 
 export interface Classification {
   readonly kind: string;
@@ -128,7 +129,7 @@ const RULES: readonly FailureRule[] = [
     pattern: /called `Result::unwrap\(\)` on an `Err` value: (.*)/,
     kind: "rust-unwrap-err",
     title: "Unwrap on Err",
-    explain: (m) => `\`unwrap()\` was called on a \`Result\` that held an error: \`${m[1]}\`.`,
+    explain: (m) => `\`unwrap()\` was called on a \`Result\` that held an error: ${inlineCode(m[1] ?? "")}.`,
     nextSteps: [
       "Propagate the error with `?` or handle it with `match`/`unwrap_or_else` instead of `unwrap()`.",
       "Check why the operation failed for this input (the error value is shown above).",
@@ -199,7 +200,7 @@ const RULES: readonly FailureRule[] = [
 
   // Python
   rule("python", /^(?:AttributeError: 'NoneType' object has no attribute '(\w+)'|TypeError: 'NoneType' object is not (subscriptable|iterable|callable))/, "python-none", "Value was None",
-    (m) => m[1] !== undefined ? `The code accessed \`.${m[1]}\` on a value that was \`None\`.` : `The code used \`None\` as if it were a real value (it is not ${m[2]}).`,
+    (m) => m[1] !== undefined ? `The code accessed ${inlineCode(`.${m[1]}`)} on a value that was \`None\`.` : `The code used \`None\` as if it were a real value (it is not ${m[2]}).`,
     NIL_STEPS),
   rule("python", /^KeyError: (.*)/, "python-key-error", "Missing dictionary key",
     (m) => `The code looked up key ${m[1]} in a dict that doesn't contain it.`,
@@ -278,16 +279,16 @@ const RULES: readonly FailureRule[] = [
 
   // Node.js
   rule("node", /^TypeError: Cannot read properties of (undefined|null)(?: \(reading '(.*)'\))?/, "node-undefined-access", "Read from undefined",
-    (m) => `The code read ${m[2] !== undefined ? `\`.${m[2]}\`` : "a property"} from a value that was \`${m[1]}\`.`,
+    (m) => `The code read ${m[2] !== undefined ? inlineCode(`.${m[2]}`) : "a property"} from a value that was ${inlineCode(m[1] ?? "")}.`,
     NIL_STEPS),
   rule("node", /^TypeError: Cannot set properties of (undefined|null)(?: \(setting '(.*)'\))?/, "node-undefined-write", "Write to undefined",
-    (m) => `The code set ${m[2] !== undefined ? `\`.${m[2]}\`` : "a property"} on a value that was \`${m[1]}\`.`,
+    (m) => `The code set ${m[2] !== undefined ? inlineCode(`.${m[2]}`) : "a property"} on a value that was ${inlineCode(m[1] ?? "")}.`,
     NIL_STEPS),
   rule("node", /^TypeError: (.+?) is not a function/, "node-not-a-function", "Not a function",
-    (m) => `\`${m[1]}\` was called, but it isn't a function (a typo, a missing method, or an import that is undefined).`,
+    (m) => `${inlineCode(m[1] ?? "")} was called, but it isn't a function (a typo, a missing method, or an import that is undefined).`,
     ["Check the object actually has this method, and that the import or require returned what you expect."]),
   rule("node", /^ReferenceError: (.+?) is not defined/, "node-reference-error", "Undefined variable",
-    (m) => `The code used \`${m[1]}\`, which isn't declared in scope.`,
+    (m) => `The code used ${inlineCode(m[1] ?? "")}, which isn't declared in scope.`,
     ["Check for a typo or a missing import/declaration."]),
   rule("node", /^RangeError: Maximum call stack size exceeded/, "node-stack-overflow", "Stack overflow",
     () => "A function kept calling itself until the call stack ran out.",
@@ -428,7 +429,7 @@ function fallback(failure: ParsedFailure): Classification {
       return {
         kind: `${failure.language}-${short.toLowerCase()}`,
         title: `Uncaught ${short}`,
-        explanation: `The program raised \`${short}\`${quoted} and nothing handled it.`,
+        explanation: `The program raised ${inlineCode(short)}${quoted} and nothing handled it.`,
         nextSteps: [READ_THE_MESSAGE, "Decide whether this error should be caught and handled, or prevented earlier."],
         confidence: "medium",
       };

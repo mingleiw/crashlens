@@ -36,6 +36,102 @@ async function detectFile(path) {
   }
 }
 
+// src/issue.ts
+function issuePrefix(issue) {
+  return issue.source === "core" || issue.source === "sanitizer" ? "Crash" : issue.source.endsWith("-panic") ? "Panic" : "Exception";
+}
+function issueTitle(issue) {
+  const prefix = issuePrefix(issue);
+  return issue.where === null ? `${prefix}: ${issue.title}` : `${prefix}: ${issue.title} in ${inlineCode(issue.where)}`;
+}
+function renderIssueMarkdown(issue, depth = 0) {
+  const h = (level) => "#".repeat(Math.min(6, level + depth));
+  const lines = [
+    `${h(1)} ${issueTitle(issue)}`,
+    "",
+    `${h(2)} Summary`,
+    "",
+    issue.summary,
+    "",
+    `${h(2)} ${issuePrefix(issue)} details`,
+    "",
+    "| Field | Value |",
+    "| --- | --- |",
+    ...issue.facts.map((fact) => `| ${fact.label} | ${cell(fact.value)} |`),
+    `| Classification confidence | ${issue.confidence} |`,
+    `| Signature | ${inlineCode(issue.signature)} |`,
+    ""
+  ];
+  for (const section of issue.sections) {
+    lines.push(`${h(2)} ${section.heading}`, "");
+    if (section.kind === "code") {
+      const fence = fenceFor(section.lines);
+      lines.push(fence + section.language, ...section.lines, fence, "");
+    } else if (section.kind === "markdown") lines.push(section.markdown, "");
+    else lines.push(...section.items.map((item) => `- ${item}`), "");
+  }
+  lines.push(
+    `${h(2)} Likely cause`,
+    "",
+    issue.cause,
+    "",
+    `${h(2)} Suggested next steps`,
+    "",
+    ...issue.nextSteps.map((step) => `- [ ] ${step}`),
+    ""
+  );
+  if (issue.warnings.length > 0)
+    lines.push(
+      `${h(2)} Warnings`,
+      "",
+      ...issue.warnings.map((warning) => `- \u26A0\uFE0F ${warning}`),
+      ""
+    );
+  lines.push(
+    "<details>",
+    "<summary>Evidence and limitations</summary>",
+    "",
+    ...issue.evidence.map((item) => `- ${item}`),
+    ...issue.limitations.map((item) => `- ${item}`),
+    "",
+    "</details>",
+    "",
+    `_${issue.footer}_`,
+    ""
+  );
+  return lines.join("\n");
+}
+function withLog(issue, lines) {
+  if (lines.length === 0) return issue;
+  return {
+    ...issue,
+    sections: [
+      ...issue.sections,
+      { heading: "Last log lines", kind: "code", language: "", lines }
+    ]
+  };
+}
+function inlineCode(text) {
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+  if (longest === 0) return "`" + text + "`";
+  const fence = "`".repeat(longest + 1);
+  return `${fence} ${text} ${fence}`;
+}
+function fenceFor(lines) {
+  const longest = Math.max(0, ...lines.map((line) => Math.max(0, ...(line.match(/`+/g) ?? []).map((run) => run.length))));
+  return "`".repeat(Math.max(3, longest + 1));
+}
+function cell(value) {
+  return value.replaceAll("|", "\\|").replaceAll("\n", " ");
+}
+function toJson(value, omit = []) {
+  return JSON.stringify(
+    value,
+    (key, item) => typeof item === "bigint" ? `0x${item.toString(16)}` : omit.includes(key) ? void 0 : item,
+    2
+  );
+}
+
 // src/symbolize.ts
 import { basename } from "node:path";
 
@@ -448,7 +544,7 @@ function nativeHypotheses(report) {
     fills.set(byte, reg2.name);
     const ch = byte >= 32 && byte < 127 ? ` ('${String.fromCharCode(byte)}')` : "";
     out.push(
-      `**Overwritten memory.** \`${reg2.name}\` = \`${hex(reg2.value)}\` is the byte \`0x${byte.toString(16)}\`${ch} repeated: not a pointer the program computed, but memory filled by \`memset\`, a string copy or input data. The object it was loaded from was overwritten, often after it was freed and its memory reused.`
+      `**Overwritten memory.** ${inlineCode(reg2.name)} = ${inlineCode(hex(reg2.value))} is the byte ${inlineCode(`0x${byte.toString(16)}`)}${ch} repeated: not a pointer the program computed, but memory filled by \`memset\`, a string copy or input data. The object it was loaded from was overwritten, often after it was freed and its memory reused.`
     );
   }
   for (const fn of report.decompiled) {
@@ -456,7 +552,7 @@ function nativeHypotheses(report) {
     if (uaf === null) continue;
     const fill = uaf.between.find((line) => [...fills.keys()].some((b) => fillsWith(line, b)));
     out.push(
-      `**Use after free.** The decompiled ${fn.role === "caller" ? "caller " : ""}\`${fn.name}\` calls \`${uaf.free}\` and later uses \`${uaf.pointer}\` again: \`${uaf.use}\`.${fill === void 0 ? "" : ` In between, \`${fill}\` writes the same byte as the bad register: the freed chunk was handed out again and overwritten.`} Fix the lifetime (free after the last use, or clear the pointer), not the crashing call.`
+      `**Use after free.** The decompiled ${fn.role === "caller" ? "caller " : ""}${inlineCode(fn.name)} calls ${inlineCode(uaf.free)} and later uses ${inlineCode(uaf.pointer)} again: ${inlineCode(uaf.use)}.${fill === void 0 ? "" : ` In between, ${inlineCode(fill)} writes the same byte as the bad register: the freed chunk was handed out again and overwritten.`} Fix the lifetime (free after the last use, or clear the pointer), not the crashing call.`
     );
   }
   return out;
@@ -496,36 +592,36 @@ function useAfterFree(pseudocode) {
   }
   return null;
 }
-var at = (line) => line === null ? "" : ` (\`${line}\`)`;
+var at = (line) => line === null ? "" : ` (${inlineCode(line)})`;
 var slotName = (reading) => `[${reading.slot.base}${reading.slot.offset === 0n ? "" : `+${hex(reading.slot.offset)}`}]`;
-var slotValue = (reading) => reading.value === null ? "not recorded in the core" : reading.value === 0n ? "0 (NULL) in the core" : `\`${hex(reading.value)}\` in the core`;
+var slotValue = (reading) => reading.value === null ? "not recorded in the core" : reading.value === 0n ? "0 (NULL) in the core" : `${inlineCode(hex(reading.value))} in the core`;
 function nullCallHypothesis(report) {
   const nullCall = report.nullCall ?? null;
   if (nullCall === null) return null;
   const { trace } = nullCall;
-  const call = `\`${trace.callText}\` at \`${hex(trace.callAddress)}\` in \`${nullCall.caller}\``;
+  const call = `${inlineCode(trace.callText)} at ${inlineCode(hex(trace.callAddress))} in ${inlineCode(nullCall.caller)}`;
   const targets = nullCall.slots.filter((reading) => reading.role === "target");
   const checks = nullCall.slots.filter((reading) => reading.role === "check");
   if (targets.length === 0) {
     if (trace.sources.length === 0) return null;
-    const how = trace.sources.map((source) => `\`${source.text}\` at \`${hex(source.address)}\``).join(", ");
-    return `**NULL function pointer.** ${call} called \`${trace.register}\` = 0, set by ${how} on the path${trace.sources.length > 1 ? "s" : ""} that do not test it for NULL first.`;
+    const how = trace.sources.map((source) => `${inlineCode(source.text)} at ${inlineCode(hex(source.address))}`).join(", ");
+    return `**NULL function pointer.** ${call} called ${inlineCode(trace.register ?? "")} = 0, set by ${how} on the path${trace.sources.length > 1 ? "s" : ""} that do not test it for NULL first.`;
   }
   const target = targets[0];
   const parts = [
-    `**NULL function pointer${target.builtIn ? " from a table built into the binary" : ""}.** ${call} called ${trace.register === null ? "a NULL slot" : `\`${trace.register}\` = 0`}.`
+    `**NULL function pointer${target.builtIn ? " from a table built into the binary" : ""}.** ${call} called ${trace.register === null ? "a NULL slot" : `${inlineCode(trace.register)} = 0`}.`
   ];
   if (trace.register !== null) {
     const load = trace.sources.find((source) => source.kind === "load" && source.address === target.slot.address);
-    const guarded = trace.guardedPaths > 0 ? `${trace.guardedPaths} of the ${trace.guardedPaths + trace.sources.length} paths into that call test \`${trace.register}\` for NULL first; the` : "The";
+    const guarded = trace.guardedPaths > 0 ? `${trace.guardedPaths} of the ${trace.guardedPaths + trace.sources.length} paths into that call test ${inlineCode(trace.register)} for NULL first; the` : "The";
     const checkLines = [...new Set(checks.flatMap((check) => check.line === null ? [] : [check.line]))];
-    parts.push(`${guarded} unguarded one loads it with \`${target.slot.text}\` at \`${hex(target.slot.address)}\`${at(target.line)}${load !== void 0 && load.kind === "load" && load.reachedWhenNull.length > 0 ? `, which runs only when ${[...new Set(load.reachedWhenNull.map((check) => `\`[${check.base}${check.offset === 0n ? "" : `+${hex(check.offset)}`}]\``))].join(" or ")} was NULL${checkLines.length === 0 ? "" : ` (checked at ${checkLines.map((line) => `\`${line}\``).join(", ")})`}: a fallback` : ""}.`);
+    parts.push(`${guarded} unguarded one loads it with ${inlineCode(target.slot.text)} at ${inlineCode(hex(target.slot.address))}${at(target.line)}${load !== void 0 && load.kind === "load" && load.reachedWhenNull.length > 0 ? `, which runs only when ${[...new Set(load.reachedWhenNull.map((check) => inlineCode(`[${check.base}${check.offset === 0n ? "" : `+${hex(check.offset)}`}]`)))].join(" or ")} was NULL${checkLines.length === 0 ? "" : ` (checked at ${checkLines.map(inlineCode).join(", ")})`}: a fallback` : ""}.`);
     const callLine = report.firstOwnFrame?.source ?? null;
     if (target.line !== null && callLine !== null && !callLine.endsWith(target.line.replace(/^.*\//, "/")) && !callLine.endsWith(`:${target.line.split(":").pop()}`))
-      parts.push(`The backtrace puts the call at \`${callLine}\` because the compiler shares one call instruction between branches; the NULL target is the one loaded at \`${target.line}\`.`);
+      parts.push(`The backtrace puts the call at ${inlineCode(callLine)} because the compiler shares one call instruction between branches; the NULL target is the one loaded at ${inlineCode(target.line)}.`);
   }
   if (target.baseValue !== null)
-    parts.push(`\`${target.slot.base}\` = \`${hex(target.baseValue)}\` points into ${target.region ?? "unknown memory"}; \`${slotName(target)}\` is ${slotValue(target)}${checks.length === 0 ? "" : `, and ${checks.map((check) => `\`${slotName(check)}\` is ${slotValue(check)}`).join(", ")}`}.`);
+    parts.push(`${inlineCode(target.slot.base)} = ${inlineCode(hex(target.baseValue))} points into ${target.region ?? "unknown memory"}; ${inlineCode(slotName(target))} is ${slotValue(target)}${checks.length === 0 ? "" : `, and ${checks.map((check) => `${inlineCode(slotName(check))} is ${slotValue(check)}`).join(", ")}`}.`);
   const allNull = [target, ...checks].every((reading) => reading.value === 0n);
   if (target.builtIn)
     parts.push(
@@ -566,7 +662,7 @@ function toCoreIssue(report) {
     const f = report.focus;
     const origin = f.fromUnwindTables ? " (no symbol; boundaries from .eh_frame)" : "";
     sections.push({
-      heading: f.reason === "fault" ? `Function around the fault: \`${f.name}\`` : `Call site in your binary: \`${f.name}\``,
+      heading: f.reason === "fault" ? `Function around the fault: ${inlineCode(f.name)}` : `Call site in your binary: ${inlineCode(f.name)}`,
       kind: "code",
       language: "asm",
       lines: [
@@ -577,7 +673,7 @@ function toCoreIssue(report) {
   }
   for (const fn of report.decompiled)
     sections.push({
-      heading: `Decompiled ${fn.role === "caller" ? "caller " : ""}\`${fn.name}\` (REA + ${fn.provider ?? "decompiler"}: decompiler output, not your source)`,
+      heading: `Decompiled ${fn.role === "caller" ? "caller " : ""}${inlineCode(fn.name)} (REA + ${fn.provider ?? "decompiler"}: decompiler output, not your source)`,
       kind: "code",
       language: "c",
       lines: fn.pseudocode.split("\n")
@@ -587,7 +683,7 @@ function toCoreIssue(report) {
       heading: report.nullCall == null ? "Registers used by the faulting instruction" : "Registers at the NULL call",
       kind: "list",
       items: report.relevantRegisters.map(
-        (entry) => `\`${entry.name}\` = \`${hex(entry.value)}\`${entry.value === 0n ? " \u2190 NULL" : ""}`
+        (entry) => `${inlineCode(entry.name)} = ${inlineCode(hex(entry.value))}${entry.value === 0n ? " \u2190 NULL" : ""}`
       )
     });
   return {
@@ -599,7 +695,7 @@ function toCoreIssue(report) {
     facts: [
       {
         label: "Program",
-        value: `\`${report.program}\`${crash.historicalPid === null ? "" : ` (pid ${crash.historicalPid} at crash time)`}`
+        value: `${inlineCode(report.program)}${crash.historicalPid === null ? "" : ` (pid ${crash.historicalPid} at crash time)`}`
       },
       {
         label: "Signal",
@@ -607,21 +703,21 @@ function toCoreIssue(report) {
       },
       {
         label: "Fault address",
-        value: crash.signal?.faultAddress == null ? "not recorded" : `\`${hex(crash.signal.faultAddress)}\``
+        value: crash.signal?.faultAddress == null ? "not recorded" : inlineCode(hex(crash.signal.faultAddress))
       },
       {
         label: "Program counter",
-        value: report.pc === null ? "not recorded" : `\`${hex(report.pc)}\``
+        value: report.pc === null ? "not recorded" : inlineCode(hex(report.pc))
       },
       {
         label: "Location",
-        value: report.faultLocation === null ? "unknown" : `\`${formatLocation(report.faultLocation)}\``
+        value: report.faultLocation === null ? "unknown" : inlineCode(formatLocation(report.faultLocation))
       },
-      ...where?.source == null ? [] : [{ label: "Source", value: `\`${where.source}\`` }],
+      ...where?.source == null ? [] : [{ label: "Source", value: inlineCode(where.source) }],
       ...report.buildId.status === "unknown" ? [] : [
         {
           label: "Build ID",
-          value: report.buildId.status === "match" ? `matches the core (\`${report.buildId.binary?.slice(0, 12)}\u2026\`)` : `**mismatch**: binary \`${report.buildId.binary?.slice(0, 12)}\u2026\`, core \`${report.buildId.core?.slice(0, 12)}\u2026\``
+          value: report.buildId.status === "match" ? `matches the core (${inlineCode(`${report.buildId.binary?.slice(0, 12)}\u2026`)})` : `**mismatch**: binary ${inlineCode(`${report.buildId.binary?.slice(0, 12)}\u2026`)}, core ${inlineCode(`${report.buildId.core?.slice(0, 12)}\u2026`)}`
         }
       ]
     ],
@@ -637,9 +733,9 @@ function toCoreIssue(report) {
     confidence: classification.confidence,
     warnings: report.warnings,
     evidence: [
-      `Core: \`${report.corePath}\` (sha256 \`${crash.coreSha256}\`)`,
-      `Binary: \`${report.binaryPath}\` (sha256 \`${report.layout.binarySha256}\`, ${report.layout.imageType})`,
-      `REA evidence: crash \`${crash.evidenceId}\`, layout ${report.layout.evidenceId === null ? "read from the ELF headers by crashlens" : `\`${report.layout.evidenceId}\``}${report.decompiled.map((fn) => `, decompilation of ${fn.name} \`${fn.evidenceId}\``).join("")}`,
+      `Core: ${inlineCode(report.corePath)} (sha256 ${inlineCode(crash.coreSha256)})`,
+      `Binary: ${inlineCode(report.binaryPath)} (sha256 ${inlineCode(report.layout.binarySha256)}, ${report.layout.imageType})`,
+      `REA evidence: crash ${inlineCode(crash.evidenceId)}, layout ${report.layout.evidenceId === null ? "read from the ELF headers by crashlens" : inlineCode(report.layout.evidenceId)}${report.decompiled.map((fn) => `, decompilation of ${fn.name} ${inlineCode(fn.evidenceId)}`).join("")}`,
       `gdb: ${report.gdb.status}${report.gdb.reason === void 0 ? "" : ` (${report.gdb.reason})`}`,
       ...report.layout.mitigations === null ? [] : [
         `Build hardening (static, inferred): ${mitigations(report.layout.mitigations)}`
@@ -652,8 +748,8 @@ function toCoreIssue(report) {
 }
 function summary(report, whereName) {
   const { classification } = report;
-  const inLibrary = classification.kind === "null-function-call" ? report.nullCall == null ? "" : ` The indirect call \`${report.nullCall.trace.callText}\` at \`${hex(report.nullCall.trace.callAddress)}\` in \`${report.nullCall.caller}\` jumped to address 0.` : report.firstOwnFrame !== null && report.frames[0] !== void 0 ? ` The crash happened inside \`${frameName(report.frames[0])}\`, called from \`${whereName}\` in your binary.` : "";
-  return `\`${report.program}\` crashed with **${classification.signalName}**: ${classification.title.toLowerCase()} at \`${whereName}\`.${inLibrary} ${classification.explanation}`;
+  const inLibrary = classification.kind === "null-function-call" ? report.nullCall == null ? "" : ` The indirect call ${inlineCode(report.nullCall.trace.callText)} at ${inlineCode(hex(report.nullCall.trace.callAddress))} in ${inlineCode(report.nullCall.caller)} jumped to address 0.` : report.firstOwnFrame !== null && report.frames[0] !== void 0 ? ` The crash happened inside ${inlineCode(frameName(report.frames[0]))}, called from ${inlineCode(whereName)} in your binary.` : "";
+  return `${inlineCode(report.program)} crashed with **${classification.signalName}**: ${classification.title.toLowerCase()} at ${inlineCode(whereName)}.${inLibrary} ${classification.explanation}`;
 }
 function frameName(frame2) {
   const location = frame2.location;
@@ -1306,102 +1402,6 @@ function lineStart(text, index) {
 // src/failureIssue.ts
 import { createHash as createHash2 } from "node:crypto";
 
-// src/issue.ts
-function issuePrefix(issue) {
-  return issue.source === "core" || issue.source === "sanitizer" ? "Crash" : issue.source.endsWith("-panic") ? "Panic" : "Exception";
-}
-function issueTitle(issue) {
-  const prefix = issuePrefix(issue);
-  return issue.where === null ? `${prefix}: ${issue.title}` : `${prefix}: ${issue.title} in ${inlineCode(issue.where)}`;
-}
-function renderIssueMarkdown(issue, depth = 0) {
-  const h = (level) => "#".repeat(Math.min(6, level + depth));
-  const lines = [
-    `${h(1)} ${issueTitle(issue)}`,
-    "",
-    `${h(2)} Summary`,
-    "",
-    issue.summary,
-    "",
-    `${h(2)} ${issuePrefix(issue)} details`,
-    "",
-    "| Field | Value |",
-    "| --- | --- |",
-    ...issue.facts.map((fact) => `| ${fact.label} | ${cell(fact.value)} |`),
-    `| Classification confidence | ${issue.confidence} |`,
-    `| Signature | \`${issue.signature}\` |`,
-    ""
-  ];
-  for (const section of issue.sections) {
-    lines.push(`${h(2)} ${section.heading}`, "");
-    if (section.kind === "code") {
-      const fence = fenceFor(section.lines);
-      lines.push(fence + section.language, ...section.lines, fence, "");
-    } else if (section.kind === "markdown") lines.push(section.markdown, "");
-    else lines.push(...section.items.map((item) => `- ${item}`), "");
-  }
-  lines.push(
-    `${h(2)} Likely cause`,
-    "",
-    issue.cause,
-    "",
-    `${h(2)} Suggested next steps`,
-    "",
-    ...issue.nextSteps.map((step) => `- [ ] ${step}`),
-    ""
-  );
-  if (issue.warnings.length > 0)
-    lines.push(
-      `${h(2)} Warnings`,
-      "",
-      ...issue.warnings.map((warning) => `- \u26A0\uFE0F ${warning}`),
-      ""
-    );
-  lines.push(
-    "<details>",
-    "<summary>Evidence and limitations</summary>",
-    "",
-    ...issue.evidence.map((item) => `- ${item}`),
-    ...issue.limitations.map((item) => `- ${item}`),
-    "",
-    "</details>",
-    "",
-    `_${issue.footer}_`,
-    ""
-  );
-  return lines.join("\n");
-}
-function withLog(issue, lines) {
-  if (lines.length === 0) return issue;
-  return {
-    ...issue,
-    sections: [
-      ...issue.sections,
-      { heading: "Last log lines", kind: "code", language: "", lines }
-    ]
-  };
-}
-function inlineCode(text) {
-  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
-  if (longest === 0) return "`" + text + "`";
-  const fence = "`".repeat(longest + 1);
-  return `${fence} ${text} ${fence}`;
-}
-function fenceFor(lines) {
-  const longest = Math.max(0, ...lines.map((line) => Math.max(0, ...(line.match(/`+/g) ?? []).map((run) => run.length))));
-  return "`".repeat(Math.max(3, longest + 1));
-}
-function cell(value) {
-  return value.replaceAll("|", "\\|").replaceAll("\n", " ");
-}
-function toJson(value, omit = []) {
-  return JSON.stringify(
-    value,
-    (key, item) => typeof item === "bigint" ? `0x${item.toString(16)}` : omit.includes(key) ? void 0 : item,
-    2
-  );
-}
-
 // src/rules.ts
 var NIL_STEPS = [
   "Find where the value used on the failing line was produced (assigned, returned or passed in), and why it is empty there.",
@@ -1512,7 +1512,7 @@ var RULES = [
     pattern: /called `Result::unwrap\(\)` on an `Err` value: (.*)/,
     kind: "rust-unwrap-err",
     title: "Unwrap on Err",
-    explain: (m) => `\`unwrap()\` was called on a \`Result\` that held an error: \`${m[1]}\`.`,
+    explain: (m) => `\`unwrap()\` was called on a \`Result\` that held an error: ${inlineCode(m[1] ?? "")}.`,
     nextSteps: [
       "Propagate the error with `?` or handle it with `match`/`unwrap_or_else` instead of `unwrap()`.",
       "Check why the operation failed for this input (the error value is shown above)."
@@ -1586,7 +1586,7 @@ var RULES = [
     /^(?:AttributeError: 'NoneType' object has no attribute '(\w+)'|TypeError: 'NoneType' object is not (subscriptable|iterable|callable))/,
     "python-none",
     "Value was None",
-    (m) => m[1] !== void 0 ? `The code accessed \`.${m[1]}\` on a value that was \`None\`.` : `The code used \`None\` as if it were a real value (it is not ${m[2]}).`,
+    (m) => m[1] !== void 0 ? `The code accessed ${inlineCode(`.${m[1]}`)} on a value that was \`None\`.` : `The code used \`None\` as if it were a real value (it is not ${m[2]}).`,
     NIL_STEPS
   ),
   rule(
@@ -1788,7 +1788,7 @@ var RULES = [
     /^TypeError: Cannot read properties of (undefined|null)(?: \(reading '(.*)'\))?/,
     "node-undefined-access",
     "Read from undefined",
-    (m) => `The code read ${m[2] !== void 0 ? `\`.${m[2]}\`` : "a property"} from a value that was \`${m[1]}\`.`,
+    (m) => `The code read ${m[2] !== void 0 ? inlineCode(`.${m[2]}`) : "a property"} from a value that was ${inlineCode(m[1] ?? "")}.`,
     NIL_STEPS
   ),
   rule(
@@ -1796,7 +1796,7 @@ var RULES = [
     /^TypeError: Cannot set properties of (undefined|null)(?: \(setting '(.*)'\))?/,
     "node-undefined-write",
     "Write to undefined",
-    (m) => `The code set ${m[2] !== void 0 ? `\`.${m[2]}\`` : "a property"} on a value that was \`${m[1]}\`.`,
+    (m) => `The code set ${m[2] !== void 0 ? inlineCode(`.${m[2]}`) : "a property"} on a value that was ${inlineCode(m[1] ?? "")}.`,
     NIL_STEPS
   ),
   rule(
@@ -1804,7 +1804,7 @@ var RULES = [
     /^TypeError: (.+?) is not a function/,
     "node-not-a-function",
     "Not a function",
-    (m) => `\`${m[1]}\` was called, but it isn't a function (a typo, a missing method, or an import that is undefined).`,
+    (m) => `${inlineCode(m[1] ?? "")} was called, but it isn't a function (a typo, a missing method, or an import that is undefined).`,
     ["Check the object actually has this method, and that the import or require returned what you expect."]
   ),
   rule(
@@ -1812,7 +1812,7 @@ var RULES = [
     /^ReferenceError: (.+?) is not defined/,
     "node-reference-error",
     "Undefined variable",
-    (m) => `The code used \`${m[1]}\`, which isn't declared in scope.`,
+    (m) => `The code used ${inlineCode(m[1] ?? "")}, which isn't declared in scope.`,
     ["Check for a typo or a missing import/declaration."]
   ),
   rule(
@@ -2020,7 +2020,7 @@ function fallback(failure2) {
       return {
         kind: `${failure2.language}-${short.toLowerCase()}`,
         title: `Uncaught ${short}`,
-        explanation: `The program raised \`${short}\`${quoted} and nothing handled it.`,
+        explanation: `The program raised ${inlineCode(short)}${quoted} and nothing handled it.`,
         nextSteps: [READ_THE_MESSAGE, "Decide whether this error should be caught and handled, or prevented earlier."],
         confidence: "medium"
       };
@@ -2105,7 +2105,7 @@ function toFailureIssue(failure2, input, text) {
     confidence: classification.confidence,
     warnings: warnings(failure2, own.length),
     evidence: [
-      `Input: \`${input}\` (sha256 \`${createHash2("sha256").update(text).digest("hex")}\`)`,
+      `Input: ${inlineCode(input)} (sha256 ${inlineCode(createHash2("sha256").update(text).digest("hex"))})`,
       `Parsed as ${language} ${failure2.header} output; ${failure2.frames.length} frame${failure2.frames.length === 1 ? "" : "s"}, ${own.length} in your code.`
     ],
     limitations: [
@@ -3160,8 +3160,8 @@ async function readNullCall(options, report, facts, focus, lines) {
     if (where.kind === "binary" || where.kind === "binary-function") {
       const place = await describeLinkedAddress(options.binaryPath, where.moduleOffset).catch(() => null);
       builtIn = place?.section != null && BUILT_IN_SECTIONS.test(place.section);
-      region = `the binary's ${place?.section ?? "image"} at link address ${hex(where.moduleOffset)}${place?.symbol == null ? "" : ` (\`${place.symbol.name}${place.symbol.offset === 0n ? "" : `+${hex(place.symbol.offset)}`}\`${place.symbol.file === null ? "" : ` from ${place.symbol.file}`})`}`;
-    } else if (where.kind === "other-module") region = `\`${where.module}\`+${hex(where.moduleOffset)}`;
+      region = `the binary's ${place?.section ?? "image"} at link address ${hex(where.moduleOffset)}${place?.symbol == null ? "" : ` (${inlineCode(`${place.symbol.name}${place.symbol.offset === 0n ? "" : `+${hex(place.symbol.offset)}`}`)}${place.symbol.file === null ? "" : ` from ${place.symbol.file}`})`}`;
+    } else if (where.kind === "other-module") region = `${inlineCode(where.module)}+${hex(where.moduleOffset)}`;
     else if (sp !== null && base <= sp + STACK_REACH && base + STACK_REACH >= sp) region = "the stack";
     else if (where.kind === "unmapped") region = "memory not backed by a file (heap or mmap)";
     return { slot, role, baseValue: base, value: bytes === null ? null : bytes.readBigUInt64LE(0), region, builtIn, line: null };
@@ -3506,7 +3506,7 @@ function renderBatchMarkdown(result) {
       "| # | Bug | Where | Count | Signature |",
       "| --- | --- | --- | --- | --- |",
       ...result.groups.map(
-        (g, index) => `| ${index + 1} | ${g.issue.title} | ${g.issue.where === null ? "unknown" : `\`${g.issue.where}\``} | **${g.files.length}** | \`${g.signature}\` |`
+        (g, index) => `| ${index + 1} | ${g.issue.title} | ${g.issue.where === null ? "unknown" : inlineCode(g.issue.where)} | **${g.files.length}** | ${inlineCode(g.signature)} |`
       ),
       ""
     );
@@ -3514,7 +3514,7 @@ function renderBatchMarkdown(result) {
   if (result.skipped.length > 0)
     lines.push(`Skipped ${result.skipped.length} file${result.skipped.length === 1 ? "" : "s"} (listed at the end).`, "");
   result.groups.forEach((g, index) => {
-    const shown = g.files.slice(0, 10).map((file) => `\`${file}\``);
+    const shown = g.files.slice(0, 10).map(inlineCode);
     const more = g.files.length > 10 ? `, \u2026 (+${g.files.length - 10} more)` : "";
     lines.push(
       "---",
@@ -3539,7 +3539,7 @@ function renderBatchMarkdown(result) {
       "",
       "## Skipped",
       "",
-      ...result.skipped.map((s) => `- \`${s.file}\`: ${s.reason}`),
+      ...result.skipped.map((s) => `- ${inlineCode(s.file)}: ${s.reason}`),
       ""
     );
   lines.push("_Generated by crashlens; no program was executed._", "");
@@ -5203,7 +5203,7 @@ async function attachSource(issue, root) {
     });
   }
   if (snippets.length === 0)
-    return { ...issue, evidence: [...issue.evidence, `Source: none of the failing lines were found under \`${root}\``] };
+    return { ...issue, evidence: [...issue.evidence, `Source: none of the failing lines were found under ${inlineCode(root)}`] };
   const sections = snippets.map((s) => ({
     heading: `Code: ${s.path}:${s.location.line} (${s.location.function})`,
     kind: "code",
@@ -5217,7 +5217,7 @@ async function attachSource(issue, root) {
     sections.push({
       heading: "Last change to these lines",
       kind: "list",
-      items: [`All ${blamed.length} lines: ${b.author}, ${b.date}, \`${b.commit}\` "${b.summary}"`]
+      items: [`All ${blamed.length} lines: ${b.author}, ${b.date}, ${inlineCode(b.commit)} "${b.summary}"`]
     });
   } else if (blamed.length > 0)
     sections.push({
@@ -5225,7 +5225,7 @@ async function attachSource(issue, root) {
       kind: "list",
       items: blamed.map((s) => {
         const b = s.blame;
-        return b.commit === "uncommitted" ? `\`${s.path}:${s.location.line}\`: not committed yet (local change)` : `\`${s.path}:${s.location.line}\`: ${b.author}, ${b.date}, \`${b.commit}\` "${b.summary}"`;
+        return b.commit === "uncommitted" ? `${inlineCode(`${s.path}:${s.location.line}`)}: not committed yet (local change)` : `${inlineCode(`${s.path}:${s.location.line}`)}: ${b.author}, ${b.date}, ${inlineCode(b.commit)} "${b.summary}"`;
       })
     });
   const at2 = issue.sections.findIndex((s) => s.heading === "Stack trace" || s.heading === "Backtrace");
@@ -5256,7 +5256,7 @@ async function attachSource(issue, root) {
     nextSteps: trace !== null && trace.hypotheses.length > 0 ? ["Check the hypotheses at the top of this report before changing the failing line.", ...issue.nextSteps] : issue.nextSteps,
     evidence: [
       ...issue.evidence,
-      `Source: ${snippets.length} location${snippets.length === 1 ? "" : "s"} read from \`${root}\``,
+      `Source: ${snippets.length} location${snippets.length === 1 ? "" : "s"} read from ${inlineCode(root)}`,
       ...trace === null ? [] : ["Value trace and hypotheses: static reading of the source, not execution; verify before acting."]
     ]
   };
@@ -5611,11 +5611,12 @@ async function callTool(name, args, options) {
         const hint = match === null ? ` If the binary is stripped it has no function named "${name2.trim()}": use the sub_<hex> name or 0x<hex> address from the backtrace.` : "";
         throw new ToolError(`${result.error.message}${hint} Decompiling needs Ghidra 12.1.x in GHIDRA_INSTALL_DIR and a JDK.`);
       }
+      const fence = fenceFor(result.value.pseudocode.split("\n"));
       return `Decompiled ${name2} (REA + ${result.value.provider ?? "decompiler"}: decompiler output, not the original source; Evidence ${result.value.evidenceId})
 
-\`\`\`c
+${fence}c
 ${result.value.pseudocode}
-\`\`\``;
+${fence}`;
     }
     case "analyze_crash_folder": {
       const result = await triageBatch({
