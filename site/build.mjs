@@ -2,12 +2,12 @@
 // Run after `npm run build`:  node site/build.mjs
 import { build } from "esbuild";
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { APP_CSS, APP_JS, INDEX_HTML } from "../dist/src/web/page.js";
 
 const site = dirname(fileURLToPath(import.meta.url));
-const out = join(site, "dist");
+const out = process.argv[2] ? resolve(process.argv[2]) : join(site, "dist");
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
