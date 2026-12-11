@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, sep } from "node:path";
 import { inlineCode, type Issue, type IssueLocation, type IssueSection } from "./issue.js";
-import { traceValue, type TraceFrame } from "./trace.js";
+import { escape, traceValue, type TraceFrame } from "./trace.js";
 
 /** How many distinct locations get a code snippet. */
 const MAX_SNIPPETS = 3;
@@ -131,7 +131,7 @@ export async function attachSource(issue: Issue, root: string): Promise<Issue> {
   }
   // Only a real directory prefix, at the start of a path (after a space, quote or bracket).
   const prefixes = [`${realRoot}${sep}`, ...(isAbsolute(root) ? [`${root.replace(/[\\/]+$/, "")}${sep}`] : [])].filter((p) => p !== sep);
-  const patterns = prefixes.map((p) => new RegExp(`(^|[\\s"'(\\[\`=])${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "g"));
+  const patterns = prefixes.map((p) => new RegExp(`(^|[\\s"'(\\[\`=])${escape(p)}`, "g"));
   const shorten = (text: string) => patterns.reduce((t, p) => t.replace(p, "$1"), text);
   return {
     ...issue,
