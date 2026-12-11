@@ -5244,7 +5244,7 @@ async function attachSource(issue, root) {
     for (const c of trace.code) first.push({ heading: c.heading, kind: "code", language: c.language, lines: c.lines });
   }
   const prefixes = [`${realRoot}${sep3}`, ...isAbsolute(root) ? [`${root.replace(/[\\/]+$/, "")}${sep3}`] : []].filter((p) => p !== sep3);
-  const patterns = prefixes.map((p) => new RegExp(`(^|[\\s"'(\\[\`=])${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "g"));
+  const patterns = prefixes.map((p) => new RegExp(`(^|[\\s"'(\\[\`=])${escape(p)}`, "g"));
   const shorten = (text) => patterns.reduce((t, p) => t.replace(p, "$1"), text);
   return {
     ...issue,
