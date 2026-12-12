@@ -206,15 +206,54 @@ export const APP_JS = String.raw`
   // Minimal inline Markdown for crashlens' own strings: **bold**, code spans.
   // Input is untrusted crash text, so build DOM nodes instead of HTML.
   function inline(parent, text) {
-    var re = /(\x60\x60 ([\s\S]+?) \x60\x60|\x60([^\x60]+)\x60|\*\*([^*]+)\*\*)/g;
-    var last = 0, m;
-    while ((m = re.exec(text))) {
-      if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
-      if (m[2] !== undefined || m[3] !== undefined) parent.appendChild(el("code", "", m[2] !== undefined ? m[2] : m[3]));
-      else parent.appendChild(el("b", "", m[4]));
-      last = re.lastIndex;
+    var tick = "\x60";
+    var i = 0;
+    while (i < text.length) {
+      if (text.charAt(i) === tick) {
+        var n = 1;
+        while (text.charAt(i + n) === tick) n++;
+        var close = -1;
+        var search = i + n;
+        while (search < text.length) {
+          if (text.charAt(search) !== tick) { search++; continue; }
+          var m = 1;
+          while (text.charAt(search + m) === tick) m++;
+          if (m === n) { close = search; break; }
+          search += m;
+        }
+        if (close !== -1) {
+          var body = text.slice(i + n, close);
+          if (n > 1 && body.charAt(0) === " " && body.charAt(body.length - 1) === " " && body.length >= 2)
+            body = body.slice(1, -1);
+          parent.appendChild(el("code", "", body));
+          i = close + n;
+          continue;
+        }
+        parent.appendChild(document.createTextNode(text.slice(i, i + n)));
+        i += n;
+        continue;
+      }
+      if (text.charAt(i) === "*" && text.charAt(i + 1) === "*") {
+        var end = text.indexOf("**", i + 2);
+        var inner = end === -1 ? "" : text.slice(i + 2, end);
+        if (end !== -1 && inner.length > 0 && inner.indexOf("*") === -1) {
+          parent.appendChild(el("b", "", inner));
+          i = end + 2;
+          continue;
+        }
+        parent.appendChild(document.createTextNode("*"));
+        i++;
+        continue;
+      }
+      var next = text.length;
+      var atTick = text.indexOf(tick, i);
+      var atStar = text.indexOf("**", i);
+      if (atTick !== -1 && atTick < next) next = atTick;
+      if (atStar !== -1 && atStar < next) next = atStar;
+      if (next === i) next++;
+      parent.appendChild(document.createTextNode(text.slice(i, next)));
+      i = next;
     }
-    if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
     return parent;
   }
 
