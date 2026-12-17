@@ -9,7 +9,7 @@ import { open, type FileHandle } from "node:fs/promises";
  * read, at the offsets their headers name.
  */
 
-export interface ProgramHeader {
+interface ProgramHeader {
   readonly type: number;
   readonly offset: bigint;
   readonly vaddr: bigint;
