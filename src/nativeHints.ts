@@ -1,13 +1,20 @@
 import { inlineCode } from "./issue.js";
 import { hex } from "./symbolize.js";
-import type { SlotReading, TriageReport } from "./triage.js";
+import type { DecompiledFunction, SlotReading, TriageFrame, TriageReport } from "./triage.js";
+
+export interface NativeHintsInput {
+  readonly relevantRegisters: TriageReport["relevantRegisters"];
+  readonly decompiled: readonly Pick<DecompiledFunction, "name" | "role" | "pseudocode">[];
+  readonly nullCall?: TriageReport["nullCall"] | undefined;
+  readonly firstOwnFrame?: Pick<TriageFrame, "source"> | null | undefined;
+}
 
 /**
  * Hypotheses read off a core triage report: register values that are fill
  * patterns rather than pointers, and a use after free visible in the
  * decompiled crash function or its caller. Static and labelled as guesses.
  */
-export function nativeHypotheses(report: TriageReport): string[] {
+export function nativeHypotheses(report: NativeHintsInput): string[] {
   const out: string[] = [];
   const nullCall = nullCallHypothesis(report);
   if (nullCall !== null) out.push(nullCall);
@@ -79,7 +86,7 @@ const slotValue = (reading: SlotReading) =>
   reading.value === null ? "not recorded in the core" : reading.value === 0n ? "0 (NULL) in the core" : `${inlineCode(hex(reading.value))} in the core`;
 
 /** Where a NULL function pointer was loaded, and what the core says about that slot. */
-function nullCallHypothesis(report: TriageReport): string | null {
+function nullCallHypothesis(report: NativeHintsInput): string | null {
   const nullCall = report.nullCall ?? null;
   if (nullCall === null) return null;
   const { trace } = nullCall;

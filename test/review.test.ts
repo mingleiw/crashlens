@@ -12,7 +12,6 @@ import { logContext, toFailureIssue } from "../src/failureIssue.js";
 import { inlineCode, issueTitle, renderIssueMarkdown } from "../src/issue.js";
 import { nativeHypotheses } from "../src/nativeHints.js";
 import { attachSource } from "../src/source.js";
-import type { TriageReport } from "../src/triage.js";
 
 const work = mkdtempSync(join(tmpdir(), "crashlens-review-"));
 after(() => rmSync(work, { recursive: true, force: true }));
@@ -314,12 +313,12 @@ describe("native hints", () => {
     const out = nativeHypotheses({
       relevantRegisters: [],
       decompiled: [{ name: "f", role: "crash", pseudocode: "if (n < 0) {\n  free(__ptr);\n  return -1;\n}\n*(int *)(__ptr + 8) = n;" }],
-    } as unknown as TriageReport);
+    });
     assert.deepEqual(out, []);
     const oneLine = nativeHypotheses({
       relevantRegisters: [],
       decompiled: [{ name: "f", role: "crash", pseudocode: "if (n < 0) { free(__ptr); return -1; }\n*(int *)(__ptr + 8) = n;" }],
-    } as unknown as TriageReport);
+    });
     assert.deepEqual(oneLine, []);
   });
 });
