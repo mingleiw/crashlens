@@ -20,7 +20,7 @@ await build({
   platform: "browser",
   target: "es2020",
   minify: true,
-  alias: { "node:crypto": join(site, "shims/crypto.ts"), "node:path": join(site, "shims/path.ts") },
+  alias: { "node:crypto": join(site, "shims/crypto.ts") },
   outfile: join(out, "crashlens.js"),
   logLevel: "warning",
 });
