@@ -9,7 +9,7 @@ export interface Classification {
   readonly confidence: "high" | "medium";
 }
 
-export interface FailureRule {
+interface FailureRule {
   readonly language: FailureLanguage;
   readonly pattern: RegExp;
   readonly kind: string;

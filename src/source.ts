@@ -23,7 +23,7 @@ const FENCE: Readonly<Record<string, string>> = {
   ".rb": "ruby", ".php": "php", ".cs": "csharp", ".scala": "scala", ".swift": "swift",
 };
 
-export interface SourceSnippet {
+interface SourceSnippet {
   readonly location: IssueLocation;
   /** Path relative to the source root. */
   readonly path: string;
@@ -31,7 +31,7 @@ export interface SourceSnippet {
   readonly blame: Blame | null;
 }
 
-export interface Blame {
+interface Blame {
   readonly commit: string;
   readonly author: string;
   readonly date: string;
