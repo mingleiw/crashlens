@@ -1,4 +1,4 @@
-import { failure, frame, lineStart, type FailureFrame, type ParsedFailure } from "../failure.js";
+import { failure, frame, type FailureFrame, type ParsedFailure } from "../failure.js";
 
 /** `TypeError: msg` or `Error [ERR_X]: msg`: the first line of an error. */
 const HEADER_LINE = /^([A-Z][\w$]*)(?: \[([\w$]+)\])?: (.*)$/;

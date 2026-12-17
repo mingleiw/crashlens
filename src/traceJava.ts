@@ -26,7 +26,6 @@ import {
 const NPE =
   /^(?:[\w$.]+: )?Cannot (?:invoke "([^"]+)"|read field "([\w$]+)"|assign field "([\w$]+)"|load from \w+ array|store to \w+ array|read the array length|throw exception|enter synchronized block|exit synchronized block) because (?:the return value of "([^"]+)"|"([^"]+)") is null/;
 const ID = "[A-Za-z_$][\\w$]*";
-const MODIFIER = /\b(?:public|protected|private|static|final|synchronized|abstract|native|default|strictfp|transient|volatile)\s+/g;
 const MAX_METHOD_LINES = 200;
 const MAX_CLASS_LINES = 2_000;
 const MAX_HOPS = 6;
