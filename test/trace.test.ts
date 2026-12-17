@@ -8,7 +8,6 @@ import { toFailureIssue } from "../src/failureIssue.js";
 import { renderIssueMarkdown } from "../src/issue.js";
 import { nativeHypotheses } from "../src/nativeHints.js";
 import { attachSource } from "../src/source.js";
-import type { TriageReport } from "../src/triage.js";
 
 const work = mkdtempSync(join(tmpdir(), "crashlens-trace-"));
 after(() => rmSync(work, { recursive: true, force: true }));
@@ -739,11 +738,8 @@ describe("Java NullPointerException trace", () => {
 });
 
 describe("native hypotheses", () => {
-  const base = { relevantRegisters: [], decompiled: [] } as unknown as TriageReport;
-
   it("recognizes a fill pattern and a use after free in the caller", () => {
     const out = nativeHypotheses({
-      ...base,
       relevantRegisters: [{ name: "rdx", value: 0x4141414141414141n }],
       decompiled: [
         {
@@ -752,7 +748,7 @@ describe("native hypotheses", () => {
           pseudocode: ["p = malloc(0x20);", "free(p);", "q = malloc(0x20);", "memset(q,0x41,0x20);", "FUN_001011d4(p,7);"].join("\n"),
         },
       ],
-    } as unknown as TriageReport);
+    });
     assert.equal(out.length, 2);
     assert.match(out[0] ?? "", /`rdx` = `0x4141414141414141` is the byte `0x41` \('A'\) repeated/);
     assert.match(out[1] ?? "", /caller `sub_11f8` calls `free\(p\);` and later uses `p` again: `FUN_001011d4\(p,7\);`.*`memset\(q,0x41,0x20\);`/);
@@ -760,14 +756,13 @@ describe("native hypotheses", () => {
 
   it("ignores NULL, all-ones, ordinary pointers and a pointer reassigned after free", () => {
     const out = nativeHypotheses({
-      ...base,
       relevantRegisters: [
         { name: "rax", value: 0n },
         { name: "rbx", value: 0xffffffffffffffffn },
         { name: "rcx", value: 0x55d0c0ffee10n },
       ],
       decompiled: [{ name: "f", role: "crash", pseudocode: "free(p);\np = malloc(8);\nuse(p);" }],
-    } as unknown as TriageReport);
+    });
     assert.deepEqual(out, []);
   });
 });
