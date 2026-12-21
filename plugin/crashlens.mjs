@@ -1324,6 +1324,16 @@ function sanitizerFrame(fn, place) {
   });
 }
 
+// src/result.ts
+var ok = (value) => ({ ok: true, value });
+var err = (tag, message, detail) => ({
+  ok: false,
+  error: detail === void 0 ? { tag, message } : { tag, message, detail }
+});
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 // src/parsers/sentry.ts
 var PLATFORM = { python: "python", node: "node", javascript: "node" };
 function parseSentry(text) {
@@ -1335,36 +1345,44 @@ function parseSentry(text) {
   } catch {
     return null;
   }
-  const language = PLATFORM[event.platform ?? ""];
-  const exception = event.exception?.values?.at(-1);
-  if (language === void 0 || exception === void 0) return null;
-  const frames = (exception.stacktrace?.frames ?? []).map(
-    (f) => frame({
-      function: f.function ?? "<anonymous>",
-      file: f.abs_path ?? f.filename ?? null,
-      line: f.lineno ?? null,
-      column: f.colno ?? null,
-      own: f.in_app !== false,
-      code: f.context_line?.trim() ?? null,
-      ...f.vars === void 0 ? {} : { locals: Object.fromEntries(Object.entries(f.vars).map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)])) }
-    })
-  ).reverse();
+  if (!isRecord(event)) return null;
+  const platform = typeof event["platform"] === "string" ? event["platform"] : "";
+  const language = Object.hasOwn(PLATFORM, platform) ? PLATFORM[platform] : void 0;
+  const exceptionContainer = event["exception"];
+  const values = isRecord(exceptionContainer) && Array.isArray(exceptionContainer["values"]) ? exceptionContainer["values"] : null;
+  const exception = values?.at(-1);
+  if (language === void 0 || !isRecord(exception)) return null;
+  const stacktrace = exception["stacktrace"];
+  if (stacktrace !== void 0 && stacktrace !== null && !isRecord(stacktrace)) return null;
+  const rawFrames = isRecord(stacktrace) ? stacktrace["frames"] : void 0;
+  if (rawFrames !== void 0 && rawFrames !== null && !Array.isArray(rawFrames)) return null;
+  const frames = (rawFrames ?? []).filter(isRecord).map((f) => {
+    const vars = f["vars"];
+    const absPath = typeof f["abs_path"] === "string" ? f["abs_path"] : null;
+    const filename = typeof f["filename"] === "string" ? f["filename"] : null;
+    return frame({
+      function: typeof f["function"] === "string" ? f["function"] : "<anonymous>",
+      file: absPath ?? filename,
+      line: typeof f["lineno"] === "number" ? f["lineno"] : null,
+      column: typeof f["colno"] === "number" ? f["colno"] : null,
+      own: f["in_app"] !== false,
+      code: typeof f["context_line"] === "string" ? f["context_line"].trim() : null,
+      ...isRecord(vars) ? {
+        locals: Object.fromEntries(
+          Object.entries(vars).map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)])
+        )
+      } : {}
+    });
+  }).reverse();
   return failure({
     language,
     header: "exception",
-    errorType: exception.type ?? "Error",
-    message: exception.value ?? "",
+    errorType: typeof exception["type"] === "string" ? exception["type"] : "Error",
+    message: typeof exception["value"] === "string" ? exception["value"] : "",
     frames,
     start: 0
   });
 }
-
-// src/result.ts
-var ok = (value) => ({ ok: true, value });
-var err = (tag, message, detail) => ({
-  ok: false,
-  error: detail === void 0 ? { tag, message } : { tag, message, detail }
-});
 
 // src/failure.ts
 var PARSERS = [parseSentry, parseSanitizer, parsePytest, parsePython, parseJava, parseGo, parseRust, parseNode];
@@ -3023,9 +3041,6 @@ function parseBinaryLayout(evidence) {
     })).filter((symbol) => symbol.name !== ""),
     mitigations: isRecord(mitigations2) ? mitigations2 : null
   };
-}
-function isRecord(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function record(value, path) {
   if (!isRecord(value)) throw new Error(`${path} is not an object`);
@@ -5493,21 +5508,30 @@ async function serveMcp(input, output, options) {
   const pending = [];
   for await (const line of createInterface({ input, crlfDelay: Infinity })) {
     if (line.trim() === "") continue;
-    let message;
+    let raw;
     try {
-      message = JSON.parse(line);
+      raw = JSON.parse(line);
     } catch {
       send2({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
       continue;
     }
-    const id = message.id;
-    if (typeof message.method !== "string") {
-      if (id !== void 0) send2({ jsonrpc: "2.0", id, error: { code: -32600, message: "Invalid request" } });
+    if (!isRecord(raw)) {
+      send2({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } });
+      continue;
+    }
+    const rawId = raw["id"];
+    const id = typeof rawId === "string" || typeof rawId === "number" || rawId === null ? rawId : void 0;
+    if (typeof raw["method"] !== "string" || rawId !== void 0 && id === void 0) {
+      if (rawId !== void 0) send2({ jsonrpc: "2.0", id: id ?? null, error: { code: -32600, message: "Invalid request" } });
       continue;
     }
     if (id === void 0) continue;
-    const method = message.method;
-    const params2 = message.params ?? {};
+    if (raw["params"] !== void 0 && !isRecord(raw["params"])) {
+      send2({ jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid params" } });
+      continue;
+    }
+    const method = raw["method"];
+    const params2 = raw["params"] ?? {};
     pending.push(
       handle(method, params2, options).then(
         (result) => void send2({ jsonrpc: "2.0", id, result }),
@@ -5544,7 +5568,10 @@ async function handle(method, params2, options) {
       return { tools: TOOLS };
     case "tools/call": {
       const name = params2["name"];
-      const args = params2["arguments"] ?? {};
+      const rawArgs = params2["arguments"];
+      if (rawArgs !== void 0 && !isRecord(rawArgs))
+        throw new MethodError(-32602, "arguments must be an object");
+      const args = rawArgs ?? {};
       if (typeof name !== "string" || !TOOLS.some((tool) => tool.name === name))
         throw new MethodError(-32602, `Unknown tool: ${String(name)}`);
       try {

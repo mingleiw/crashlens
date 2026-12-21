@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { err, ok, type Result } from "./result.js";
+import { err, isRecord, ok, type Result } from "./result.js";
 
 /** How to launch REA: an executable plus leading arguments. */
 export interface ReaCommand {
@@ -320,10 +320,6 @@ export function parseBinaryLayout(evidence: unknown): BinaryLayout {
       .filter((symbol) => symbol.name !== ""),
     mitigations: isRecord(mitigations) ? mitigations : null,
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function record(value: unknown, path: string): Record<string, unknown> {

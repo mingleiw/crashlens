@@ -25,7 +25,7 @@ async function session(messages: readonly unknown[], cwd = fixtures): Promise<Re
   return written
     .split("\n")
     .filter((line) => line !== "")
-    .map((line) => JSON.parse(line));
+    .map((line) => JSON.parse(line) as Reply);
 }
 
 const call = (id: number, name: string, args: Record<string, unknown>) => ({
@@ -103,19 +103,29 @@ describe("MCP server", () => {
     assert.match(text(replies[3]), /binary_path is required/);
   });
 
-  it("rejects unknown methods, unknown tools and malformed JSON", async () => {
+  it("rejects unknown methods, unknown tools, malformed JSON and non-object requests", async () => {
     const replies = await session([
       "{not json",
+      "null",
+      "[]",
+      "42",
       { jsonrpc: "2.0", id: 1, method: "resources/list" },
       { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "run_program", arguments: {} } },
+      { jsonrpc: "2.0", id: 3, method: "ping", params: "not-an-object" },
+      { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "analyze_failure", arguments: "not-an-object" } },
     ]);
-    replies.sort((a, b) => Number(a.id) - Number(b.id));
+    replies.sort((a, b) => (a.id ?? -1) - (b.id ?? -1) || (a.error?.code ?? 0) - (b.error?.code ?? 0));
     assert.deepEqual(
       replies.map((reply) => [reply.id, reply.error?.code]),
       [
         [null, -32700],
+        [null, -32600],
+        [null, -32600],
+        [null, -32600],
         [1, -32601],
         [2, -32602],
+        [3, -32602],
+        [4, -32602],
       ],
     );
   });
