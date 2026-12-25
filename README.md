@@ -14,6 +14,15 @@ agent then fixes that, instead of wrapping the crash line in an `if`.
 
 It reads files only. It never runs your program and needs no SDK.
 
+It covers Go and Rust panics, Python tracebacks and pytest failures, Java and
+Node.js stack traces, Sentry events, ASan/LSan/UBSan reports, and Linux x86-64
+core dumps (including stripped binaries with no source).
+
+**[Live demo](https://mingleiw.github.io/crashlens/):** paste a stack trace.
+It is analyzed in the browser and never uploaded.
+
+![Logs stop at "calculating total". crashlens says: NULL pointer dereference in sum+0x31, rax = 0x0](docs/images/before-after.svg)
+
 ## Quick start for coding agents
 
 **Claude Code:** install the plugin (a skill plus an MCP server):
@@ -112,10 +121,7 @@ Where it made no difference: on simple bugs a strong model finds the root
 cause anyway, and the report mostly saves turns. These are small test repos,
 not a study. The harness is in the repo, so rerun it and send results.
 
-> **Status:** early prototype. Reads Linux x86-64 core dumps (including stripped
-> binaries with no source), Go/Rust panics, Python tracebacks, Java and Node.js
-> stack traces, and ASan/LSan/UBSan reports. Got a crash that stumped you? Open
-> an issue. Real crashes are the best test cases.
+Got a crash that stumped you? Open an issue. Real crashes are the best test cases.
 
 ## For people: browser and command line
 
@@ -151,8 +157,6 @@ python app.py 2>&1 | crashlens -           # any supported failure, piped in
 crashlens error.log --source ~/code/shop   # ...and show the failing code + git blame
 crashlens --batch ./crashes ./app          # a folder of crashes, grouped into bugs
 ```
-
-![Logs stop at "calculating total". crashlens says: NULL pointer dereference in sum+0x31, rax = 0x0](docs/images/before-after.svg)
 
 <details>
 <summary><b>A real report</b>, generated from a crashed C program (paste it straight into a GitHub issue)</summary>
