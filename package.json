@@ -1,7 +1,7 @@
 {
   "name": "@mingleiw/crashlens",
   "version": "0.1.0",
-  "description": "Turn a Linux core dump into a readable bug report: where it died and why, with evidence. Never runs your program.",
+  "description": "Turn panics, exceptions, sanitizer reports, and Linux core dumps into a readable bug report: where it died and why, with evidence. MCP tools for coding agents. Never runs your program.",
   "license": "MIT",
   "type": "module",
   "bin": {
@@ -51,8 +51,12 @@
   "keywords": [
     "crash",
     "core-dump",
+    "panic",
+    "exception",
+    "stack-trace",
     "debugging",
     "triage",
+    "mcp",
     "gdb",
     "reverse-engineering",
     "rea"
