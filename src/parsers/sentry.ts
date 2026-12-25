@@ -1,15 +1,5 @@
 import { failure, frame, type FailureLanguage, type ParsedFailure } from "../failure.js";
-
-interface SentryFrame {
-  readonly filename?: string;
-  readonly abs_path?: string;
-  readonly function?: string;
-  readonly lineno?: number;
-  readonly colno?: number;
-  readonly in_app?: boolean;
-  readonly context_line?: string;
-  readonly vars?: Record<string, unknown>;
-}
+import { isRecord } from "../result.js";
 
 const PLATFORM: Readonly<Record<string, FailureLanguage>> = { python: "python", node: "node", javascript: "node" };
 
@@ -21,35 +11,52 @@ const PLATFORM: Readonly<Record<string, FailureLanguage>> = { python: "python", 
 export function parseSentry(text: string): ParsedFailure | null {
   const trimmed = text.trim();
   if (!trimmed.startsWith("{") || !trimmed.includes('"exception"')) return null;
-  let event: { platform?: string; exception?: { values?: { type?: string; value?: string; stacktrace?: { frames?: SentryFrame[] } }[] } };
+  let event: unknown;
   try {
     event = JSON.parse(trimmed);
   } catch {
     return null;
   }
-  const language = PLATFORM[event.platform ?? ""];
-  const exception = event.exception?.values?.at(-1);
-  if (language === undefined || exception === undefined) return null;
-  const frames = (exception.stacktrace?.frames ?? [])
-    .map((f) =>
-      frame({
-        function: f.function ?? "<anonymous>",
-        file: f.abs_path ?? f.filename ?? null,
-        line: f.lineno ?? null,
-        column: f.colno ?? null,
-        own: f.in_app !== false,
-        code: f.context_line?.trim() ?? null,
-        ...(f.vars === undefined
-          ? {}
-          : { locals: Object.fromEntries(Object.entries(f.vars).map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)])) }),
-      }),
-    )
+  if (!isRecord(event)) return null;
+  const platform = typeof event["platform"] === "string" ? event["platform"] : "";
+  const language = Object.hasOwn(PLATFORM, platform) ? PLATFORM[platform] : undefined;
+  const exceptionContainer = event["exception"];
+  const values =
+    isRecord(exceptionContainer) && Array.isArray(exceptionContainer["values"]) ? exceptionContainer["values"] : null;
+  const exception = values?.at(-1);
+  if (language === undefined || !isRecord(exception)) return null;
+  const stacktrace = exception["stacktrace"];
+  if (stacktrace !== undefined && stacktrace !== null && !isRecord(stacktrace)) return null;
+  const rawFrames = isRecord(stacktrace) ? stacktrace["frames"] : undefined;
+  if (rawFrames !== undefined && rawFrames !== null && !Array.isArray(rawFrames)) return null;
+  const frames = (rawFrames ?? [])
+    .filter(isRecord)
+    .map((f) => {
+      const vars = f["vars"];
+      const absPath = typeof f["abs_path"] === "string" ? f["abs_path"] : null;
+      const filename = typeof f["filename"] === "string" ? f["filename"] : null;
+      return frame({
+        function: typeof f["function"] === "string" ? f["function"] : "<anonymous>",
+        file: absPath ?? filename,
+        line: typeof f["lineno"] === "number" ? f["lineno"] : null,
+        column: typeof f["colno"] === "number" ? f["colno"] : null,
+        own: f["in_app"] !== false,
+        code: typeof f["context_line"] === "string" ? f["context_line"].trim() : null,
+        ...(isRecord(vars)
+          ? {
+              locals: Object.fromEntries(
+                Object.entries(vars).map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)]),
+              ),
+            }
+          : {}),
+      });
+    })
     .reverse();
   return failure({
     language,
     header: "exception",
-    errorType: exception.type ?? "Error",
-    message: exception.value ?? "",
+    errorType: typeof exception["type"] === "string" ? exception["type"] : "Error",
+    message: typeof exception["value"] === "string" ? exception["value"] : "",
     frames,
     start: 0,
   });

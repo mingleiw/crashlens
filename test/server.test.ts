@@ -98,7 +98,7 @@ describe("crashlens serve: analysis", () => {
     assert.equal(ok.analyzed.issue.kind, "asan-use-after-free");
     const bad = await call("PUT", "/api/upload?name=notes.txt", { body: "nothing crashed\n" });
     assert.equal(bad.status, 422);
-    assert.match(JSON.parse(bad.body).error, /No supported failure found/);
+    assert.match((JSON.parse(bad.body) as { error: string }).error, /No supported failure found/);
   });
 
   it("keeps uploads inside its private folder whatever the file name says", async () => {
@@ -111,7 +111,7 @@ describe("crashlens serve: analysis", () => {
   it("requires a real core and binary before running core analysis", async () => {
     const reply = await call("POST", "/api/core", { body: JSON.stringify({ core: "nope", binary: "nope" }) });
     assert.equal(reply.status, 400);
-    assert.match(JSON.parse(reply.body).error, /core dump first/);
+    assert.match((JSON.parse(reply.body) as { error: string }).error, /core dump first/);
   });
 
   it("only accepts an existing absolute source folder", async () => {
@@ -119,14 +119,14 @@ describe("crashlens serve: analysis", () => {
     assert.equal((await set("relative/dir")).status, 400);
     assert.equal((await set("/no/such/folder")).status, 400);
     assert.equal((await set(tmpdir())).status, 200);
-    assert.equal(JSON.parse((await set("")).body).sourceRoot, null);
+    assert.equal((JSON.parse((await set("")).body) as { sourceRoot: string | null }).sourceRoot, null);
   });
 
   it("refuses AI suggestions unless started with --ai", async () => {
     const reply = await call("POST", "/api/ai", { body: JSON.stringify({ id: "x" }) });
     assert.equal(reply.status, 403);
-    assert.match(JSON.parse(reply.body).error, /Start crashlens with --ai/);
-    assert.equal(JSON.parse((await call("GET", "/api/state")).body).aiEnabled, false);
+    assert.match((JSON.parse(reply.body) as { error: string }).error, /Start crashlens with --ai/);
+    assert.equal((JSON.parse((await call("GET", "/api/state")).body) as { aiEnabled: boolean }).aiEnabled, false);
   });
 
   it("clears the session", async () => {
@@ -210,7 +210,7 @@ echo '{"code":"x","message":"stand-in REA"}'; exit 1
     assert.equal((await send("POST", "/api/clear")).status, 200);
     const reply = await paste.finish();
     assert.equal(reply.status, 409);
-    assert.match(JSON.parse(reply.body).error, /Clear all/);
+    assert.match((JSON.parse(reply.body) as { error: string }).error, /Clear all/);
     assert.equal((await state()).issues.length, 0);
   });
 
@@ -339,7 +339,7 @@ describe("crashlens serve --ai: Ask AI", () => {
     held.splice(0).forEach((res) => answer(res, "### What happened\nanswer 2"));
     const reply = await later;
     assert.deepEqual({ calls, suggestions: await suggestions(), status: reply.status }, { calls: 1, suggestions: 1, status: 409 });
-    assert.match(JSON.parse(reply.body).error, /already has an AI suggestion/);
+    assert.match((JSON.parse(reply.body) as { error: string }).error, /already has an AI suggestion/);
   });
 
   it("lets you ask again after the API call failed", async () => {
@@ -366,7 +366,7 @@ describe("crashlens serve --ai: Ask AI", () => {
     held.splice(0).forEach((res) => answer(res, "### What happened\nanswer 1"));
     const reply = await pending;
     assert.equal(reply.status, 409);
-    assert.match(JSON.parse(reply.body).error, /Clear all/);
+    assert.match((JSON.parse(reply.body) as { error: string }).error, /Clear all/);
     assert.deepEqual(await reports(), []);
   });
 });

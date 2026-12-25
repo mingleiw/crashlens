@@ -6,6 +6,7 @@ import { renderBatchMarkdown, triageBatch } from "./batch.js";
 import { isPositionIndependent } from "./elf.js";
 import { fenceFor, renderIssueMarkdown, type Issue } from "./issue.js";
 import { decompileFunction, type ReaCommand } from "./rea.js";
+import { isRecord } from "./result.js";
 import { attachSource } from "./source.js";
 
 /**
@@ -118,22 +119,32 @@ export async function serveMcp(input: Readable, output: Writable, options: McpOp
   const pending: Promise<void>[] = [];
   for await (const line of createInterface({ input, crlfDelay: Infinity })) {
     if (line.trim() === "") continue;
-    let message: { id?: JsonRpcId; method?: unknown; params?: unknown };
+    let raw: unknown;
     try {
-      message = JSON.parse(line);
+      raw = JSON.parse(line);
     } catch {
       send({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
       continue;
     }
-    const id = message.id;
-    if (typeof message.method !== "string") {
-      if (id !== undefined) send({ jsonrpc: "2.0", id, error: { code: -32600, message: "Invalid request" } });
+    if (!isRecord(raw)) {
+      send({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } });
+      continue;
+    }
+    const rawId = raw["id"];
+    const id: JsonRpcId | null | undefined =
+      typeof rawId === "string" || typeof rawId === "number" || rawId === null ? rawId : undefined;
+    if (typeof raw["method"] !== "string" || (rawId !== undefined && id === undefined)) {
+      if (rawId !== undefined) send({ jsonrpc: "2.0", id: id ?? null, error: { code: -32600, message: "Invalid request" } });
       continue;
     }
     // Notifications (initialized, cancelled, ...) need no reply.
     if (id === undefined) continue;
-    const method = message.method;
-    const params = (message.params ?? {}) as Record<string, unknown>;
+    if (raw["params"] !== undefined && !isRecord(raw["params"])) {
+      send({ jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid params" } });
+      continue;
+    }
+    const method = raw["method"];
+    const params = raw["params"] ?? {};
     pending.push(
       handle(method, params, options).then(
         (result) => void send({ jsonrpc: "2.0", id, result }),
@@ -179,7 +190,10 @@ async function handle(method: string, params: Record<string, unknown>, options: 
       return { tools: TOOLS };
     case "tools/call": {
       const name = params["name"];
-      const args = (params["arguments"] ?? {}) as Record<string, unknown>;
+      const rawArgs = params["arguments"];
+      if (rawArgs !== undefined && !isRecord(rawArgs))
+        throw new MethodError(-32602, "arguments must be an object");
+      const args = rawArgs ?? {};
       if (typeof name !== "string" || !TOOLS.some((tool) => tool.name === name))
         throw new MethodError(-32602, `Unknown tool: ${String(name)}`);
       try {

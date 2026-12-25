@@ -156,3 +156,25 @@ describe("signatures", () => {
     assert.notEqual(analyze("py-key").issue.signature, a);
   });
 });
+
+describe("Sentry JSON", () => {
+  it("ignores malformed Sentry-shaped JSON without throwing", () => {
+    const malformed = [
+      '{"platform":"python","exception":{"values":[null]}}',
+      '{"platform":"python","exception":{"values":{}}}',
+      '{"platform":"python","exception":{"values":[{"stacktrace":"bad"}]}}',
+      '{"platform":"python","exception":{"values":[{"stacktrace":{"frames":"bad"}}]}}',
+      '{"platform":"toString","exception":{"values":[{"type":"Error","value":"boom"}]}}',
+    ];
+    for (const payload of malformed) assert.equal(parseFailure(payload).ok, false, payload);
+
+    const partial = parseFailure(
+      '{"platform":"python","exception":{"values":[{"type":123,"value":{},"stacktrace":{"frames":[null,{"vars":null,"function":99}]}}]}}',
+    );
+    assert.equal(partial.ok, true);
+    if (partial.ok) {
+      const issue = toFailureIssue(partial.value, "event.json", "{}");
+      assert.equal(issue.source, "python-exception");
+    }
+  });
+});
