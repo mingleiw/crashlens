@@ -19,7 +19,7 @@
     "build": "node scripts/build.mjs",
     "prepare": "npm run build",
     "test": "npm run build && node --test \"dist/test/**/*.test.js\"",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.typecheck.json --noEmit",
     "build:site": "npm run build && node site/build.mjs && node site/check.mjs",
     "build:plugin": "node scripts/build-plugin.mjs",
     "bench": "npm run build && node bench/run.mjs"
