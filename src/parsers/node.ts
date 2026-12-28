@@ -11,13 +11,14 @@ const CAUSE = /^\s*\[cause\]: ([A-Z][\w$]*)(?: \[([\w$]+)\])?: (.*)$/;
 const FRAME_START = /^\s+at (?:async )?/;
 
 /** Split a frame line without backtracking: `name (place)` or a bare place. */
-function frameParts(line: string): RegExpExecArray | null {
+function frameParts(line: string): { readonly name: string | null; readonly place: string } | null {
   const start = FRAME_START.exec(line);
   if (start === null) return null;
   const rest = line.slice(start[0].length);
   const open = rest.indexOf(" (");
-  const parts = (rest.endsWith(")") && open > 0 ? [rest, rest.slice(0, open), rest.slice(open + 2, -1), undefined] : [rest, undefined, undefined, rest]) as unknown as RegExpExecArray;
-  return parts;
+  return rest.endsWith(")") && open > 0
+    ? { name: rest.slice(0, open), place: rest.slice(open + 2, -1) }
+    : { name: null, place: rest };
 }
 const PLACE = /^(.*):(\d+):(\d+)$/;
 /** Node prints `file:line`, the source line and a caret above uncaught errors. */
@@ -90,12 +91,11 @@ function framesFrom(lines: readonly string[], from: number): FailureFrame[] {
   for (const line of lines.slice(from)) {
     const match = frameParts(line);
     if (match === null) break;
-    const name = match[1] ?? null;
-    const place = PLACE.exec(match[2] ?? match[3] ?? "");
+    const place = PLACE.exec(match.place);
     const file = place?.[1] ?? null;
     frames.push(
       frame({
-        function: name ?? "<anonymous>",
+        function: match.name ?? "<anonymous>",
         file,
         line: place ? Number(place[2]) : null,
         column: place ? Number(place[3]) : null,
