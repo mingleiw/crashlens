@@ -6,11 +6,12 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const testDir = join(root, "test");
+const SKIP_DIRS = new Set([".git", "node_modules", "dist"]);
 
 function listTsFiles(dir: string): string[] {
   const out: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (SKIP_DIRS.has(entry.name)) continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) out.push(...listTsFiles(full));
     else if (entry.name.endsWith(".ts")) out.push(full);
@@ -30,10 +31,10 @@ function isEscapeHatchCast(node: ts.Expression): boolean {
   return inner.type.kind === ts.SyntaxKind.UnknownKeyword || inner.type.kind === ts.SyntaxKind.AnyKeyword;
 }
 
-describe("test type safety", () => {
-  it("forbids double type assertions (`as unknown as` / `as any as`) in test/", () => {
+describe("type cast safety", () => {
+  it("forbids double type assertions (`as unknown as` / `as any as`) across all .ts files", () => {
     const offenders: string[] = [];
-    for (const file of listTsFiles(testDir)) {
+    for (const file of listTsFiles(root)) {
       const rel = relative(root, file).replaceAll("\\", "/");
       const sf = ts.createSourceFile(rel, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
       const lineOf = (pos: number) => sf.getLineAndCharacterOfPosition(pos).line + 1;
@@ -48,7 +49,7 @@ describe("test type safety", () => {
     assert.deepEqual(
       offenders,
       [],
-      `Double type assertion in ${offenders.join(", ")}. Narrow the function's input type or build a typed fixture instead of bypassing TypeScript with \`as unknown as\`.`,
+      `Double type assertion in ${offenders.join(", ")}. Return or narrow the real type instead of bypassing TypeScript with \`as unknown as\`.`,
     );
   });
 });

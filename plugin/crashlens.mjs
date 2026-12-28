@@ -1014,8 +1014,7 @@ function frameParts(line) {
   if (start === null) return null;
   const rest = line.slice(start[0].length);
   const open3 = rest.indexOf(" (");
-  const parts = rest.endsWith(")") && open3 > 0 ? [rest, rest.slice(0, open3), rest.slice(open3 + 2, -1), void 0] : [rest, void 0, void 0, rest];
-  return parts;
+  return rest.endsWith(")") && open3 > 0 ? { name: rest.slice(0, open3), place: rest.slice(open3 + 2, -1) } : { name: null, place: rest };
 }
 var PLACE = /^(.*):(\d+):(\d+)$/;
 var SOURCE_PREAMBLE = /^(\S.*):(\d+)\n(.*)\n *\^+ *\n\n$/;
@@ -1071,12 +1070,11 @@ function framesFrom(lines, from) {
   for (const line of lines.slice(from)) {
     const match = frameParts(line);
     if (match === null) break;
-    const name = match[1] ?? null;
-    const place = PLACE.exec(match[2] ?? match[3] ?? "");
+    const place = PLACE.exec(match.place);
     const file = place?.[1] ?? null;
     frames.push(
       frame({
-        function: name ?? "<anonymous>",
+        function: match.name ?? "<anonymous>",
         file,
         line: place ? Number(place[2]) : null,
         column: place ? Number(place[3]) : null,
@@ -4189,7 +4187,9 @@ async function traceValue(kind, message, frames, root, allFiles) {
   };
   if (lang === "python" && OPERAND.test(message)) {
     for (const match of crashLine.matchAll(new RegExp(`\\b(${IDENT})\\.(${IDENT})\\b`, "g"))) {
-      const [, mod, name2] = match;
+      const mod = match[1];
+      const name2 = match[2];
+      if (mod === void 0 || name2 === void 0) continue;
       const file = await files.moduleFile(mod, crash.file, lang, allFiles);
       const lines = file === null ? null : await files.lines(file);
       if (file === null || lines === null) continue;
@@ -4879,8 +4879,9 @@ var Files = class {
     const text = expr.trim();
     if (/^(["'])[^"']*\1$/.test(text)) return { value: text, file, index };
     const member = new RegExp(`^(${IDENT})\\.(${IDENT})$`).exec(text);
-    if (member === null) return null;
-    const [, mod, field] = member;
+    const mod = member?.[1];
+    const field = member?.[2];
+    if (mod === void 0 || field === void 0) return null;
     const source = (await this.lines(file))?.join("\n") ?? "";
     const spec = new RegExp(`\\b${mod}\\s*=\\s*require\\(\\s*["']([^"']+)["']`).exec(source)?.[1] ?? new RegExp(`import\\s+(?:\\*\\s+as\\s+)?${mod}\\s+from\\s+["']([^"']+)["']`).exec(source)?.[1] ?? mod;
     const stem = basename5(spec).replace(/\.[cm]?[jt]s$|\.py$/, "");

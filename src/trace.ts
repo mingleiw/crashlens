@@ -106,7 +106,9 @@ export async function traceValue(
   // Operand type errors: the bad operand is often a module setting read from the environment.
   if (lang === "python" && OPERAND.test(message)) {
     for (const match of crashLine.matchAll(new RegExp(`\\b(${IDENT})\\.(${IDENT})\\b`, "g"))) {
-      const [, mod, name] = match as unknown as [string, string, string];
+      const mod = match[1];
+      const name = match[2];
+      if (mod === undefined || name === undefined) continue;
       const file = await files.moduleFile(mod, crash.file, lang, allFiles);
       const lines = file === null ? null : await files.lines(file);
       if (file === null || lines === null) continue;
@@ -1038,8 +1040,9 @@ export class Files {
     const text = expr.trim();
     if (/^(["'])[^"']*\1$/.test(text)) return { value: text, file, index };
     const member = new RegExp(`^(${IDENT})\\.(${IDENT})$`).exec(text);
-    if (member === null) return null;
-    const [, mod, field] = member as unknown as [string, string, string];
+    const mod = member?.[1];
+    const field = member?.[2];
+    if (mod === undefined || field === undefined) return null;
     const source = (await this.lines(file))?.join("\n") ?? "";
     const spec =
       new RegExp(`\\b${mod}\\s*=\\s*require\\(\\s*["']([^"']+)["']`).exec(source)?.[1] ??
